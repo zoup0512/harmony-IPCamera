@@ -81,7 +81,7 @@ class TlsSession {
       this.pumpTimer = -1;
       if (this.dead) return;
       try {
-        const data = rtmpTlsRead(this.token);
+        const data: ArrayBuffer | undefined = rtmpTlsRead(this.token);
         if (!data) { this.schedule(10); return; }
         this.sendTimer = setTimeout(() => this.stop('RTMPS write timed out'), WRITE_MS);
         this.sending = this.tls.send(data).then(() => {

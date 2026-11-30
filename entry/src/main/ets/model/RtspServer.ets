@@ -168,7 +168,7 @@ export class RtspServer {
     this.tls.stop();
     this.tlsPublisher = url.toLowerCase().startsWith('rtmps://');
     if (this.tlsPublisher) {
-      const ok = await this.tls.start(url, (token: number) => rtmpStart(this.handle, url, token));
+      const ok = await this.tls.start(url, (token: number): Promise<boolean> => rtmpStart(this.handle, url, token));
       if (generation !== this.publishGeneration) return false;
       const cause = this.tls.failure();
       if (!ok && cause) throw new Error(cause); // Local static reason; certificate errors never enter transport retry.
@@ -230,7 +230,7 @@ export class RtspServer {
   }
 
   rtmpFailure(nativeEvent: string = ''): string {
-    const snapshot = rtmpFailure(this.handle);
+    const snapshot: string = rtmpFailure(this.handle);
     // Both sources belong to the current native generation. Never cache a rejection
     // across stop/start or let a simultaneous TLS EOF turn it into a retry.
     const rejected = /^(rtmp: )?(startup failed|connection lost): server rejected:/;

@@ -525,12 +525,12 @@ struct Index {
   }
 
   refreshUrl(): void {
-    const cfg = this.activeRtspConfig ?? this.makeConfig();
+    const cfg: RtspStartConfig = this.activeRtspConfig ?? this.makeConfig();
     this.rtspUrl = `rtsp://${this.deviceIp()}:${cfg.port}/${cfg.path}`;
   }
 
   copyRtspAddress(withCredentials: boolean = false): void {
-    const cfg = this.activeRtspConfig ?? this.makeConfig();
+    const cfg: RtspStartConfig = this.activeRtspConfig ?? this.makeConfig();
     try {
       const auth = withCredentials && cfg.user ? `${encodeURIComponent(cfg.user)}:${encodeURIComponent(cfg.password)}@` : '';
       const address = `rtsp://${auth}${this.rtspUrl.substring(7)}`;

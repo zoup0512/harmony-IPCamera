@@ -27,6 +27,11 @@
 #include "flv_stream.h"
 #include "opus_stream.h"
 
+#ifdef RENAME_NOREPLACE
+// Keep the existing linkat path usable on libcs without the optional renameat2 wrapper.
+#pragma weak renameat2
+#endif
+
 #undef LOG_DOMAIN
 #undef LOG_TAG
 #define LOG_DOMAIN 0xC010
@@ -515,15 +520,42 @@ bool Base64Decode(const std::string& input, std::string* output) {
   return true;
 }
 
+void LogSnapshotError(const char* stage, int error) {
+  OH_LOG_Print(LOG_APP, LOG_ERROR, LOG_DOMAIN, LOG_TAG,
+               "SaveSnapshot: %{public}s failed (errno=%{public}d)", stage, error);
+}
+
 bool WriteSnapshot(int fd, const std::vector<uint8_t>& jpg) {
   size_t pos = 0;
   while (pos < jpg.size()) {
     ssize_t n = ::write(fd, jpg.data() + pos, jpg.size() - pos);
     if (n < 0 && errno == EINTR) continue;
-    if (n <= 0) return false;
+    if (n <= 0) {
+      LogSnapshotError("write", n < 0 ? errno : EIO);
+      return false;
+    }
     pos += static_cast<size_t>(n);
   }
-  return ::fsync(fd) == 0;
+  while (::fsync(fd) != 0) {
+    if (errno == EINTR) continue;
+    LogSnapshotError("fsync", errno);
+    return false;
+  }
+  return true;
+}
+
+bool PublishSnapshot(int root, const char* part, const char* name, bool& ownsPart) {
+#ifdef RENAME_NOREPLACE
+  if (::renameat2) {
+    if (::renameat2(root, part, root, name, RENAME_NOREPLACE) == 0) {
+      ownsPart = false;  // The rename consumed this name; another writer can now reuse it.
+      return true;
+    }
+    if (errno != ENOSYS && errno != EOPNOTSUPP && errno != EINVAL) return false;
+  }
+#endif
+  // Older filesystems may support hard links but not no-replace rename. Never use plain rename.
+  return ::linkat(root, part, root, name, 0) == 0;
 }
 
 // Only the trusted Start(..., filesDir) argument selects the destination.
@@ -532,13 +564,25 @@ std::string SaveSnapshot(const std::string& dir, const std::vector<uint8_t>& jpg
   timespec now{};
   tm local{};
   char date[32], millis[8];
-  if (dir.empty() || dir.front() != '/' || ::clock_gettime(CLOCK_REALTIME, &now) != 0 ||
-      !::localtime_r(&now.tv_sec, &local) ||
-      !std::strftime(date, sizeof(date), "%Y-%m-%d.%H.%M.%S", &local)) return {};
+  if (dir.empty() || dir.front() != '/') {
+    LogSnapshotError("filesDir", EINVAL);
+    return {};
+  }
+  if (::clock_gettime(CLOCK_REALTIME, &now) != 0 || !::localtime_r(&now.tv_sec, &local)) {
+    LogSnapshotError("timestamp", errno);
+    return {};
+  }
+  if (!std::strftime(date, sizeof(date), "%Y-%m-%d.%H.%M.%S", &local)) {
+    LogSnapshotError("format timestamp", EOVERFLOW);
+    return {};
+  }
   std::snprintf(millis, sizeof(millis), ".%04d", static_cast<int>(now.tv_nsec / 1000000));
   std::string stem = std::string("IPC_") + date + millis;
   int root = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-  if (root < 0) return {};
+  if (root < 0) {
+    LogSnapshotError("open directory", errno);
+    return {};
+  }
   std::string part, saved;
   int fd = -1;
   for (int i = 0; i < 128; ++i) {
@@ -546,18 +590,27 @@ std::string SaveSnapshot(const std::string& dir, const std::vector<uint8_t>& jpg
     fd = ::openat(root, part.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
     if (fd >= 0 || errno != EEXIST) break;
   }
-  if (fd >= 0) {
+  if (fd < 0) {
+    LogSnapshotError("create temporary file", errno);
+  } else {
     bool ok = WriteSnapshot(fd, jpg);
-    if (::close(fd) != 0) ok = false;
+    if (::close(fd) != 0) {
+      LogSnapshotError("close", errno);
+      ok = false;
+    }
+    bool ownsPart = true;
     for (int i = 0; ok && i < 128; ++i) {
       std::string name = stem + (i ? "_" + std::to_string(i) : "") + ".jpg";
-      if (::linkat(root, part.c_str(), root, name.c_str(), 0) == 0) {
-        saved = name;
+      if (PublishSnapshot(root, part.c_str(), name.c_str(), ownsPart)) {
+        saved = std::move(name);
         break;
       }
-      if (errno != EEXIST) break;
+      if (errno != EEXIST || i == 127) {
+        LogSnapshotError("publish", errno);
+        break;
+      }
     }
-    ::unlinkat(root, part.c_str(), 0);
+    if (ownsPart && ::unlinkat(root, part.c_str(), 0) != 0) LogSnapshotError("unlink temporary file", errno);
   }
   ::close(root);
   return saved;

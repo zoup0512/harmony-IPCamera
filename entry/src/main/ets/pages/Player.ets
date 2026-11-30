@@ -564,7 +564,7 @@ struct Player {
   poll(gen: number): void {
     if (gen !== this.epoch) return;
     if (this.nativeHandle) {
-      const code = this.rtmp ? streaming.rtmpViewerStatus(this.nativeHandle) : streaming.liveAvcStatus(this.nativeHandle);
+      const code: number = this.rtmp ? streaming.rtmpViewerStatus(this.nativeHandle) : streaming.liveAvcStatus(this.nativeHandle);
       if (code < 0) {
         if (this.rtmp) this.fail(gen, this.rtmpFailure(code));
         else if (this.udp && code === -4) this.fail(gen, this.text('udp_unavailable', 'RTSP UDP 单播不可用，不会回退到 TCP'));

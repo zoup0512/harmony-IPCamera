@@ -1,6 +1,7 @@
 """Linux/WSL: python3 tests/http_getsnapshot_test.py -v. AF_UNIX only; no listener or device."""
 from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPResponse
+import errno
 import os
 from pathlib import Path
 import shlex
@@ -22,8 +23,10 @@ DRIVER = r'''
 #define private public
 #include "http_server.h"
 #undef private
+#include <cerrno>
 #include <cstdio>
 #include <csignal>
+#include <linux/fs.h>
 #include <sys/resource.h>
 #include <unistd.h>
 using namespace ipcam;
@@ -37,6 +40,18 @@ extern "C" int __wrap_clock_gettime(clockid_t id, timespec* ts) {
   *ts = {1704067200, 123000000};
   return 0;
 }
+static bool denyLinkat, denyRenameat2;
+extern "C" int __real_linkat(int, const char*, int, const char*, int);
+extern "C" int __wrap_linkat(int oldfd, const char* src, int newfd, const char* dst, int flags) {
+  if (denyLinkat) { errno = EACCES; return -1; }
+  return __real_linkat(oldfd, src, newfd, dst, flags);
+}
+extern "C" int __real_renameat2(int, const char*, int, const char*, unsigned int);
+extern "C" int __wrap_renameat2(int oldfd, const char* src, int newfd, const char* dst, unsigned int flags) {
+  assert(flags == RENAME_NOREPLACE);
+  if (denyRenameat2) { errno = ENOSYS; return -1; }
+  return __real_renameat2(oldfd, src, newfd, dst, flags);
+}
 int main(int argc, char** argv) {
   if (argc != 3) return 1;
   WebStream web;
@@ -45,6 +60,8 @@ int main(int argc, char** argv) {
   server.password_ = "pass";
   server.archiveDir_ = argv[1]; // Start normally sets this from the app's filesDir.
   std::string mode(argv[2]);
+  denyLinkat = mode == "no-linkat" || mode == "no-publish";
+  denyRenameat2 = mode == "no-renameat2" || mode == "no-publish";
   if (mode == "partial") {
     std::signal(SIGXFSZ, SIG_IGN);
     rlimit lim{32, 32};
@@ -88,6 +105,21 @@ int main(int argc, char** argv) {
 '''
 
 
+def hard_links_available(root):
+    src, dst = root / '.probe-src', root / '.probe-link'
+    src.touch(mode=0o600, exist_ok=False)
+    try:
+        os.link(src, dst)
+    except OSError as exc:
+        if exc.errno in (errno.EPERM, errno.EACCES, errno.ENOSYS, errno.EOPNOTSUPP):
+            return False
+        raise
+    finally:
+        src.unlink()
+    dst.unlink()
+    return True
+
+
 @unittest.skipUnless(os.name == 'posix', 'Linux/WSL host required')
 class GetSnapshot(unittest.TestCase):
     auth = 'Authorization: Basic dXNlcjpwYXNz'
@@ -109,8 +141,8 @@ class GetSnapshot(unittest.TestCase):
         cls.exe = build / 'driver'
         cc = [os.getenv('CXX', 'c++'), *shlex.split(os.getenv('CXXFLAGS', '')), '-std=c++17',
               '-pthread', '-I', str(build), '-I', str(CPP), str(CPP / 'web_stream.cpp')]
-        subprocess.run([*cc, str(CPP / 'http_server.cpp'), str(CPP / 'jpeg_encoder.cpp'),
-                        str(build / 'driver.cpp'), '-Wl,--wrap=clock_gettime', '-o', str(cls.exe)],
+        subprocess.run([*cc, str(CPP / 'http_server.cpp'), str(CPP / 'jpeg_encoder.cpp'), str(build / 'driver.cpp'),
+                        '-Wl,--wrap=clock_gettime,--wrap=linkat,--wrap=renameat2', '-o', str(cls.exe)],
                        check=True, timeout=90)
         cls.fence_test = build / 'fresh'
         subprocess.run([*cc, '-static-libstdc++', str(TESTS / 'fresh_snapshot_host.cpp'),
@@ -200,6 +232,28 @@ class GetSnapshot(unittest.TestCase):
         for root in ['', str(self.root / 'missing'), str(alias)]:
             self.assertEqual(self.get(root=root)[0], 500)
         self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_publish_with_unavailable_filesystem_operations(self):
+        for mode, expected in [('no-linkat', 200), ('no-renameat2', 200), ('no-publish', 500)]:
+            with self.subTest(mode=mode):
+                root = self.root / mode
+                root.mkdir()
+                taken = root / (self.fixed + '.jpg')
+                taken.write_bytes(b'keep')
+                if mode == 'no-renameat2' and not hard_links_available(root):
+                    expected = 500
+                code, _, body, _ = self.get(mode=mode, root=root)
+                self.assertEqual(code, expected)
+                self.assertEqual(taken.read_bytes(), b'keep')
+                if expected == 500:
+                    self.assertEqual(list(root.iterdir()), [taken])
+                    continue
+                reply = body.decode()
+                self.assertRegex(reply, r'^Snapshot IPC_[\d.\-]+_\d+\.jpg$')
+                saved = root / reply.split()[1]
+                self.assertCountEqual(root.iterdir(), [taken, saved])
+                jpg = saved.read_bytes()
+                self.assertTrue(len(jpg) > 32 and jpg.startswith(b'\xff\xd8') and jpg.endswith(b'\xff\xd9'))
 
     def test_concurrent_name_collisions_do_not_overwrite(self):
         outside = self.root.parent / 'untouched'
