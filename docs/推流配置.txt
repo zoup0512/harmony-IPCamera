@@ -1,0 +1,2 @@
+推流地址（服务器） rtmp://124.220.35.87/live/
+推流密钥（串流密钥） livestream?secret=e15b0de25a9440c1b732609960c61e3e
