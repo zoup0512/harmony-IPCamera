@@ -2,7 +2,7 @@ import { pasteboard } from '@kit.BasicServicesKit';
 import { OnvifDevice, RtspServer } from '../model/RtspServer';
 import { fitsDeviceStore, publicEndpoint, saveDevice } from '../util/DeviceStore';
 
-import { ANDROID_BG, ANDROID_DIVIDER, ANDROID_SECONDARY, ANDROID_TEXT } from '../components/AndroidTheme';
+import { HM_BG, HM_BRAND, HM_BRAND_TINT, HM_CARD, HM_TEXT, HM_TEXT_SECONDARY } from '../components/HarmonyTheme';
 import { MgrAction, MgrIcon, MgrMore, MgrScanProgress, MgrToolbar } from '../components/MgrToolbar';
 
 @Entry
@@ -93,48 +93,54 @@ struct OnvifScan {
   }
 
   build() {
-    WithTheme({ colorMode: ThemeColorMode.DARK }) {
-      Column() {
-        MgrToolbar({ title: $r('app.string.scan_discovery_title') }) {
-          MgrIcon({ icon: $r('sys.symbol.magnifyingglass'), label: $r('app.string.scan_scan_network'),
-            enabledAction: !this.scanning && !this.saving, action: () => this.onScan() })
-          MgrMore({ enabledAction: !this.scanning && !this.saving }) { this.more() }
-        }
-        if (this.scanning) {
-          MgrScanProgress()
-        }
-        if (this.devices.length) {
-          List() {
-            ForEach(this.devices, (dev: OnvifDevice) => {
-              ListItem() {
-                Row({ space: 10 }) {
-                  Image($r('app.media.mgr_ui_onvif')).width(48).height(48).accessibilityLevel('no')
-                  Column({ space: 2 }) {
-                    Text(dev.model || $r('app.string.scan_unnamed')).fontSize(20).fontColor(ANDROID_TEXT)
-                      .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-                    Text(publicEndpoint(dev.xaddrs.split(/\s+/)[0]) || publicEndpoint(dev.streamUri))
-                      .fontSize(12).fontWeight(FontWeight.Bold).fontColor('#8080FF').maxLines(1)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-                  if (this.added.includes(dev.streamUri)) {
-                    Text($r('app.string.scan_added')).fontSize(12).fontColor(ANDROID_SECONDARY)
-                  }
-                }.width('100%').padding(5).enabled(!this.scanning && !this.saving).onClick(() => this.inspect(dev))
-              }
-            }, (_dev: OnvifDevice, index: number) => `${this.generation}-${index}`)
-          }.layoutWeight(1).width('100%').divider({ strokeWidth: 1, color: ANDROID_DIVIDER })
-        } else {
-          Column({ space: 8 }) {
-            Text(this.scanning ? $r('app.string.scan_scanning') : this.searched ? $r('app.string.scan_discovery_empty') : $r('app.string.scan_discovery_ready'))
-              .fontSize(20).fontColor(ANDROID_TEXT).textAlign(TextAlign.Center)
-            if (!this.scanning) {
-              Text($r('app.string.scan_discovery_hint')).fontSize(14).fontColor(ANDROID_SECONDARY).textAlign(TextAlign.Center)
-              MgrAction({ label: $r('app.string.scan_scan_network'), enabledAction: !this.saving, action: () => this.onScan() })
+    Column() {
+      MgrToolbar({ title: $r('app.string.scan_discovery_title') }) {
+        MgrIcon({ icon: $r('sys.symbol.magnifyingglass'), label: $r('app.string.scan_scan_network'),
+          enabledAction: !this.scanning && !this.saving, action: () => this.onScan() })
+        MgrMore({ enabledAction: !this.scanning && !this.saving }) { this.more() }
+      }
+      if (this.scanning) {
+        MgrScanProgress()
+      }
+      if (this.devices.length) {
+        List({ space: 12 }) {
+          ForEach(this.devices, (dev: OnvifDevice) => {
+            ListItem() {
+              Row({ space: 12 }) {
+                Stack() {
+                  SymbolGlyph($r('sys.symbol.video_fill')).fontSize(22).fontColor([HM_BRAND]).accessibilityLevel('no')
+                }.width(44).height(44).borderRadius(14).backgroundColor(HM_BRAND_TINT)
+                Column({ space: 4 }) {
+                  Text(dev.model || $r('app.string.scan_unnamed')).fontSize(16).fontWeight(FontWeight.Medium).fontColor(HM_TEXT)
+                    .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                  Text(publicEndpoint(dev.xaddrs.split(/\s+/)[0]) || publicEndpoint(dev.streamUri))
+                    .fontSize(12).fontColor(HM_TEXT_SECONDARY).maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+                if (this.added.includes(dev.streamUri)) {
+                  Text($r('app.string.scan_added')).fontSize(12).fontColor(HM_BRAND)
+                    .padding({ left: 8, right: 8, top: 2, bottom: 2 }).borderRadius(10).backgroundColor(HM_BRAND_TINT)
+                }
+              }.width('100%').padding(12).borderRadius(20).backgroundColor(HM_CARD)
+                .enabled(!this.scanning && !this.saving).onClick(() => this.inspect(dev))
             }
-          }.width('100%').layoutWeight(1).justifyContent(FlexAlign.Center).padding(20)
-        }
-      }.width('100%').height('100%').backgroundColor(ANDROID_BG)
-    }
+          }, (_dev: OnvifDevice, index: number) => `${this.generation}-${index}`)
+        }.layoutWeight(1).width('100%').padding({ left: 16, right: 16 }).contentStartOffset(8).contentEndOffset(16)
+          .edgeEffect(EdgeEffect.Spring)
+      } else {
+        Column({ space: 8 }) {
+          Stack() {
+            SymbolGlyph($r('sys.symbol.dot_radiowaves_left_and_right')).fontSize(36).fontColor([HM_BRAND]).accessibilityLevel('no')
+          }.width(88).height(88).borderRadius(44).backgroundColor(HM_BRAND_TINT).margin({ bottom: 8 })
+          Text(this.scanning ? $r('app.string.scan_scanning') : this.searched ? $r('app.string.scan_discovery_empty') : $r('app.string.scan_discovery_ready'))
+            .fontSize(16).fontWeight(FontWeight.Medium).fontColor(HM_TEXT).textAlign(TextAlign.Center)
+          if (!this.scanning) {
+            Text($r('app.string.scan_discovery_hint')).fontSize(14).fontColor(HM_TEXT_SECONDARY).textAlign(TextAlign.Center)
+            MgrAction({ label: $r('app.string.scan_scan_network'), enabledAction: !this.saving, action: () => this.onScan() })
+          }
+        }.width('100%').layoutWeight(1).justifyContent(FlexAlign.Center).padding(20)
+      }
+    }.width('100%').height('100%').backgroundColor(HM_BG)
   }
 
   @Builder more() {

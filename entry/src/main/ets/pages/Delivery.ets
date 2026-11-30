@@ -2,7 +2,7 @@ import { MailSettings, FtpSettings, endpoint, mail, ftp, safeFailure, editDestin
 import { loadMail, loadFtp, saveMail, saveFtp } from '../util/DeliveryStore';
 import { PlatformDialer } from '../util/DeliverySocket';
 import { lastDeliveryResult } from '../util/DeliveryService';
-import { ANDROID_ACCENT, ANDROID_BG, ANDROID_DIVIDER, ANDROID_SECONDARY, ANDROID_TEXT } from '../components/AndroidTheme';
+import { HM_BG, HM_BRAND, HM_DIVIDER, HM_TEXT, HM_TEXT_SECONDARY } from '../components/HarmonyTheme';
 import { SettingsSection, SettingsToolbar, SettingsWarning, settingsAction, settingsField } from '../components/ExtensionSettings';
 
 // Only interpolate the numeric reply code, never server text, credentials or paths.
@@ -106,7 +106,7 @@ struct Delivery {
   @Builder
   field(label: ResourceStr, value: () => string, update: (v: string) => void, hidden: boolean = false) {
     Column({ space: 4 }) {
-      Text(label).fontSize(16).fontColor(ANDROID_TEXT).width('100%')
+      Text(label).fontSize(16).fontColor(HM_TEXT).width('100%')
       TextInput({ text: value() }).attributeModifier(settingsField).type(hidden ? InputType.Password : InputType.Normal)
         .enableAutoFill(false).showPasswordIcon(false).maxLength(254).onChange(update)
     }.alignItems(HorizontalAlign.Start).width('100%')
@@ -114,15 +114,15 @@ struct Delivery {
   @Builder
   switchRow(label: ResourceStr, value: () => boolean, update: (v: boolean) => void, available: () => boolean) {
     Row({ space: 12 }) {
-      Text(label).fontSize(16).fontColor(ANDROID_TEXT).layoutWeight(1)
-      Toggle({ type: ToggleType.Switch, isOn: value() }).selectedColor(ANDROID_ACCENT).enabled(available()).onChange(update)
+      Text(label).fontSize(16).fontColor(HM_TEXT).layoutWeight(1)
+      Toggle({ type: ToggleType.Switch, isOn: value() }).selectedColor(HM_BRAND).enabled(available()).onChange(update)
     }.width('100%').constraintSize({ minHeight: 48 })
   }
   @Builder
   smtpCard() {
     Column({ space: 10 }) {
       SettingsSection($r('app.string.addon_delivery_mail_title'))
-      Text($r('app.string.addon_delivery_mail_hint')).fontSize(14).fontColor(ANDROID_SECONDARY)
+      Text($r('app.string.addon_delivery_mail_hint')).fontSize(14).fontColor(HM_TEXT_SECONDARY)
       Column({ space: 10 }) {
         this.field($r('app.string.addon_delivery_mail_host'), () => this.smtp.host, (v: string) => { this.destination(true, v, this.smtp.port); })
         this.field($r('app.string.addon_delivery_tls_port'), () => this.smtp.port, (v: string) => { this.destination(true, this.smtp.host, v); })
@@ -178,27 +178,25 @@ struct Delivery {
     }.alignItems(HorizontalAlign.Start).width('100%')
   }
   build() {
-    WithTheme({ colorMode: ThemeColorMode.DARK }) {
-      Column() {
-        SettingsToolbar({ title: $r('app.string.addon_delivery_title'), backLabel: $r('app.string.addon_delivery_back'), canGoBack: !this.busy })
-        if (this.notice) { Text(this.notice).fontSize(16).width('100%').padding(12).fontColor(ANDROID_TEXT) }
-        if (!this.ready && !this.busy) {
-          Button($r('app.string.addon_delivery_reload')).attributeModifier(settingsAction).onClick(() => { this.load(); })
-        }
-        Scroll() {
-          Column({ space: 12 }) {
-            Text($r('app.string.addon_delivery_hint')).fontSize(14).fontColor(ANDROID_SECONDARY)
-            if (this.recent) {
-              SettingsSection(this.recentTitle)
-              Text(this.recent).fontSize(16).fontColor(ANDROID_TEXT)
-            }
-            Divider().color(ANDROID_DIVIDER)
-            this.smtpCard()
-            Divider().color(ANDROID_DIVIDER)
-            this.ftpCard()
-          }.alignItems(HorizontalAlign.Start).padding(16).width('100%')
-        }.layoutWeight(1).width('100%').align(Alignment.TopStart)
-      }.backgroundColor(ANDROID_BG).width('100%').height('100%')
-    }
+    Column() {
+      SettingsToolbar({ title: $r('app.string.addon_delivery_title'), backLabel: $r('app.string.addon_delivery_back'), canGoBack: !this.busy })
+      if (this.notice) { Text(this.notice).fontSize(16).width('100%').padding(12).fontColor(HM_TEXT) }
+      if (!this.ready && !this.busy) {
+        Button($r('app.string.addon_delivery_reload')).attributeModifier(settingsAction).onClick(() => { this.load(); })
+      }
+      Scroll() {
+        Column({ space: 12 }) {
+          Text($r('app.string.addon_delivery_hint')).fontSize(14).fontColor(HM_TEXT_SECONDARY)
+          if (this.recent) {
+            SettingsSection(this.recentTitle)
+            Text(this.recent).fontSize(16).fontColor(HM_TEXT)
+          }
+          Divider().color(HM_DIVIDER)
+          this.smtpCard()
+          Divider().color(HM_DIVIDER)
+          this.ftpCard()
+        }.alignItems(HorizontalAlign.Start).padding(16).width('100%')
+      }.layoutWeight(1).width('100%').align(Alignment.TopStart)
+    }.backgroundColor(HM_BG).width('100%').height('100%')
   }
 }

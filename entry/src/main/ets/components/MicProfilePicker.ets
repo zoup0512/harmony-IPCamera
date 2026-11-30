@@ -1,4 +1,4 @@
-import { AndroidPreferenceValue } from './AndroidPreferenceValue';
+import { HmListRow } from './HmListRow';
 
 // The preference and the actual read-back are intentionally separate: a fallback
 // must not silently overwrite the user's preferred format for the next start.
@@ -33,14 +33,19 @@ export struct MicProfilePicker {
     });
   }
 
+  private showReadback(): boolean {
+    return this.running && this.actualRate > 0 && this.actualChannels > 0;
+  }
+
   build() {
     Column() {
-      AndroidPreferenceValue({ title: $r('app.string.ui_capture_rate'), summary: this.rateLabel(this.sampleRate), available: !this.running })
+      HmListRow({ title: $r('app.string.ui_capture_rate'), summary: this.rateLabel(this.sampleRate), available: !this.running })
         .enabled(!this.running).bindMenu(this.ratesMenu())
-      AndroidPreferenceValue({ title: $r('app.string.ui_capture_channels'), summary: this.channelLabel(this.channels), available: !this.running })
+      HmListRow({ title: $r('app.string.ui_capture_channels'), summary: this.channelLabel(this.channels), available: !this.running,
+        showDivider: this.showReadback() })
         .enabled(!this.running).bindMenu(this.channelsMenu())
-      if (this.running && this.actualRate > 0 && this.actualChannels > 0) {
-        AndroidPreferenceValue({ title: $r('app.string.mic_actual_format'),
+      if (this.showReadback()) {
+        HmListRow({ title: $r('app.string.mic_actual_format'), showArrow: false, showDivider: false,
           summary: $r('app.string.ui_capture_readback', this.actualRate,
             this.getUIContext().getHostContext()!.resourceManager.getStringSync(
               (this.actualChannels === 2 ? $r('app.string.mic_stereo') : $r('app.string.mic_mono')).id)) })

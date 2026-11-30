@@ -1,7 +1,7 @@
 import { OnvifManagedSession, ManagedProfile } from '../model/OnvifManagedSession';
 import { EncoderEditor, EncoderValues } from '../model/OnvifEncoder';
 import { publicEndpoint, saveDevice } from '../util/DeviceStore';
-import { ANDROID_BG, ANDROID_DIVIDER, ANDROID_SECONDARY, ANDROID_TEXT } from '../components/AndroidTheme';
+import { HM_BG, HM_DIVIDER, HM_TEXT, HM_TEXT_SECONDARY } from '../components/HarmonyTheme';
 import { SettingsSection, SettingsToolbar, SettingsWarning, settingsAction, settingsField, settingsSelect } from '../components/ExtensionSettings';
 
 function options(values: string[]): SelectOption[] { return values.map((v: string): SelectOption => { return { value: v }; }); }
@@ -122,22 +122,22 @@ struct OnvifManaged {
   encoderFields(e: EncoderEditor) {
     Column({ space: 8 }) {
       SettingsSection($r('app.string.addon_onvif_codec', e.codec))
-      Text($r('app.string.addon_onvif_resolution', this.resolutionValue)).fontSize(16).fontColor(ANDROID_TEXT)
+      Text($r('app.string.addon_onvif_resolution', this.resolutionValue)).fontSize(16).fontColor(HM_TEXT)
       if (e.sizes.length) {
         Select(options(e.sizes)).attributeModifier(settingsSelect).value(this.resolutionValue).onSelect((i: number) => { this.resolutionValue = e.sizes[i]; })
       }
-      Text($r('app.string.addon_onvif_fps', e.original.fps || this.label($r('app.string.addon_onvif_missing')))).fontSize(16).fontColor(ANDROID_TEXT)
+      Text($r('app.string.addon_onvif_fps', e.original.fps || this.label($r('app.string.addon_onvif_missing')))).fontSize(16).fontColor(HM_TEXT)
       if (e.fpsRange && e.original.fps) {
-        Text($r('app.string.addon_onvif_range', e.fpsRange.min, e.fpsRange.max)).fontSize(14).fontColor(ANDROID_SECONDARY)
+        Text($r('app.string.addon_onvif_range', e.fpsRange.min, e.fpsRange.max)).fontSize(14).fontColor(HM_TEXT_SECONDARY)
         TextInput({ text: this.fps }).attributeModifier(settingsField).type(InputType.Number).maxLength(10).onChange((v: string) => { this.fps = v; })
       }
-      Text($r('app.string.addon_onvif_bitrate', e.original.bitrate || this.label($r('app.string.addon_onvif_missing')))).fontSize(16).fontColor(ANDROID_TEXT)
+      Text($r('app.string.addon_onvif_bitrate', e.original.bitrate || this.label($r('app.string.addon_onvif_missing')))).fontSize(16).fontColor(HM_TEXT)
       if (e.bitrateRange && e.original.bitrate) {
-        Text($r('app.string.addon_onvif_range', e.bitrateRange.min, e.bitrateRange.max)).fontSize(14).fontColor(ANDROID_SECONDARY)
+        Text($r('app.string.addon_onvif_range', e.bitrateRange.min, e.bitrateRange.max)).fontSize(14).fontColor(HM_TEXT_SECONDARY)
         TextInput({ text: this.bitrate }).attributeModifier(settingsField).type(InputType.Number).maxLength(10).onChange((v: string) => { this.bitrate = v; })
       }
       if (this.level) {
-        Text($r('app.string.addon_onvif_level', this.level)).fontSize(16).fontColor(ANDROID_TEXT)
+        Text($r('app.string.addon_onvif_level', this.level)).fontSize(16).fontColor(HM_TEXT)
         if (e.levels.length) {
           Select(options(e.levels)).attributeModifier(settingsSelect).value(this.level).onSelect((i: number) => { this.level = e.levels[i]; })
         }
@@ -147,43 +147,41 @@ struct OnvifManaged {
   }
 
   build() {
-    WithTheme({ colorMode: ThemeColorMode.DARK }) {
-      Column() {
-        SettingsToolbar({ title: $r('app.string.addon_onvif_title') })
-        Scroll() {
-          Column({ space: 12 }) {
-            if (!this.profiles.length) {
-              SettingsWarning($r('app.string.addon_onvif_scope'))
-              TextInput({ text: this.address, placeholder: $r('app.string.addon_onvif_address') }).attributeModifier(settingsField).maxLength(2048)
-                .enableAutoFill(false).enabled(!this.busy).onChange((v: string) => { this.address = v; })
-              TextInput({ text: this.user, placeholder: $r('app.string.addon_onvif_user') }).attributeModifier(settingsField).maxLength(128)
-                .enableAutoFill(false).enabled(!this.busy).onChange((v: string) => { this.user = v; })
-              TextInput({ text: this.password, placeholder: $r('app.string.addon_onvif_password') }).attributeModifier(settingsField).maxLength(256)
-                .type(InputType.Password).showPasswordIcon(false).copyOption(CopyOptions.None).enableAutoFill(false)
-                .enabled(!this.busy).onChange((v: string) => { this.password = v; })
-              Button($r('app.string.addon_onvif_login')).attributeModifier(settingsAction).enabled(!this.busy).onClick(() => this.login())
-            } else {
-              SettingsSection(this.session?.target.origin ?? '')
-              Select(options(this.profiles.map((p: ManagedProfile, i: number) => `${i + 1} · ${p.name || this.label($r('app.string.addon_onvif_unnamed'))}`))).attributeModifier(settingsSelect)
-                .value(this.index < 0 ? this.label($r('app.string.addon_onvif_select')) : `${this.index + 1} · ${this.profiles[this.index].name}`)
-                .enabled(!this.busy).onSelect((i: number) => this.choose(i))
-              if (this.streamOrigin) {
-                Text($r('app.string.addon_onvif_stream', this.streamOrigin)).fontSize(16).fontColor(ANDROID_TEXT)
-                Button(this.saved ? $r('app.string.addon_onvif_saved') : $r('app.string.addon_onvif_save')).attributeModifier(settingsAction).enabled(!this.busy && !this.saved).onClick(() => this.save())
-                Button($r('app.string.addon_onvif_read')).attributeModifier(settingsAction).enabled(!this.busy && !!this.profiles[this.index].encoder).onClick(() => this.read())
-              }
-              if (this.editor) {
-                Divider().color(ANDROID_DIVIDER)
-                this.encoderFields(this.editor)
-                Divider().color(ANDROID_DIVIDER)
-              }
-              Button($r('app.string.addon_onvif_logout')).attributeModifier(settingsAction).enabled(!this.busy).onClick(() => this.reset())
+    Column() {
+      SettingsToolbar({ title: $r('app.string.addon_onvif_title') })
+      Scroll() {
+        Column({ space: 12 }) {
+          if (!this.profiles.length) {
+            SettingsWarning($r('app.string.addon_onvif_scope'))
+            TextInput({ text: this.address, placeholder: $r('app.string.addon_onvif_address') }).attributeModifier(settingsField).maxLength(2048)
+              .enableAutoFill(false).enabled(!this.busy).onChange((v: string) => { this.address = v; })
+            TextInput({ text: this.user, placeholder: $r('app.string.addon_onvif_user') }).attributeModifier(settingsField).maxLength(128)
+              .enableAutoFill(false).enabled(!this.busy).onChange((v: string) => { this.user = v; })
+            TextInput({ text: this.password, placeholder: $r('app.string.addon_onvif_password') }).attributeModifier(settingsField).maxLength(256)
+              .type(InputType.Password).showPasswordIcon(false).copyOption(CopyOptions.None).enableAutoFill(false)
+              .enabled(!this.busy).onChange((v: string) => { this.password = v; })
+            Button($r('app.string.addon_onvif_login')).attributeModifier(settingsAction).enabled(!this.busy).onClick(() => this.login())
+          } else {
+            SettingsSection(this.session?.target.origin ?? '')
+            Select(options(this.profiles.map((p: ManagedProfile, i: number) => `${i + 1} · ${p.name || this.label($r('app.string.addon_onvif_unnamed'))}`))).attributeModifier(settingsSelect)
+              .value(this.index < 0 ? this.label($r('app.string.addon_onvif_select')) : `${this.index + 1} · ${this.profiles[this.index].name}`)
+              .enabled(!this.busy).onSelect((i: number) => this.choose(i))
+            if (this.streamOrigin) {
+              Text($r('app.string.addon_onvif_stream', this.streamOrigin)).fontSize(16).fontColor(HM_TEXT)
+              Button(this.saved ? $r('app.string.addon_onvif_saved') : $r('app.string.addon_onvif_save')).attributeModifier(settingsAction).enabled(!this.busy && !this.saved).onClick(() => this.save())
+              Button($r('app.string.addon_onvif_read')).attributeModifier(settingsAction).enabled(!this.busy && !!this.profiles[this.index].encoder).onClick(() => this.read())
             }
-            if (this.busy) { Text($r('app.string.addon_onvif_busy')).fontSize(16).fontColor(ANDROID_TEXT) }
-            if (this.notice) { Text(this.notice).fontSize(16).fontColor(ANDROID_TEXT) }
-          }.alignItems(HorizontalAlign.Start).padding(16).width('100%')
-        }.width('100%').layoutWeight(1).align(Alignment.TopStart)
-      }.width('100%').height('100%').backgroundColor(ANDROID_BG)
-    }
+            if (this.editor) {
+              Divider().color(HM_DIVIDER)
+              this.encoderFields(this.editor)
+              Divider().color(HM_DIVIDER)
+            }
+            Button($r('app.string.addon_onvif_logout')).attributeModifier(settingsAction).enabled(!this.busy).onClick(() => this.reset())
+          }
+          if (this.busy) { Text($r('app.string.addon_onvif_busy')).fontSize(16).fontColor(HM_TEXT) }
+          if (this.notice) { Text(this.notice).fontSize(16).fontColor(HM_TEXT) }
+        }.alignItems(HorizontalAlign.Start).padding(16).width('100%')
+      }.width('100%').layoutWeight(1).align(Alignment.TopStart)
+    }.width('100%').height('100%').backgroundColor(HM_BG)
   }
 }

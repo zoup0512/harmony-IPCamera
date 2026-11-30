@@ -10,6 +10,9 @@
     { "name": "home_ui_settings", "value": "Settings" },
     { "name": "home_ui_scan_unavailable", "value": "QR scanning unavailable" },
     { "name": "home_ui_camera_actions", "value": "More actions for %s" },
-    { "name": "home_ui_play_camera", "value": "Play %s, %s" }
+    { "name": "home_ui_play_camera", "value": "Play %s, %s" },
+    { "name": "home_ui_local_hint", "value": "Use this phone as a network camera" },
+    { "name": "home_ui_empty_hint", "value": "Tap + to add a camera by ONVIF discovery, address or QR code." },
+    { "name": "home_ui_count", "value": "%s cameras" }
   ]
 }

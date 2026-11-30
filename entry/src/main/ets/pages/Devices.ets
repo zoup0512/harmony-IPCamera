@@ -5,8 +5,9 @@ import { scanBarcode, scanCore } from '@kit.ScanKit';
 import { DeviceDraft, DeviceItem, deleteDevice, fitsDeviceStore, listDevices, publicEndpoint, readDevice,
   readDeviceQr, saveDevice } from '../util/DeviceStore';
 
-import { ANDROID_ACCENT, ANDROID_BAR, ANDROID_BG, ANDROID_DIVIDER, ANDROID_SECONDARY, ANDROID_TEXT,
-  ANDROID_TOOLBAR_HEIGHT } from '../components/AndroidTheme';
+import { HM_BG, HM_BRAND, HM_BRAND_TINT, HM_CARD, HM_FILL, HM_ICON_BUTTON, HM_MASK, HM_ON_BRAND, HM_POPUP,
+  HM_TEXT, HM_TEXT_SECONDARY, HM_TEXT_TERTIARY, HM_TITLE_BAR_HEIGHT, hmCard, hmInput, hmPrimaryButton,
+  hmSecondaryButton } from '../components/HarmonyTheme';
 
 // A process launch preference, not an on-resume or every-navigation preference.
 let checkedAutoStart = false;
@@ -234,7 +235,7 @@ struct Devices {
     this.getUIContext().showAlertDialog({
       title: $r('app.string.dm_confirm_delete'), message: item.name,
       primaryButton: { value: $r('app.string.dm_cancel'), action: () => {} },
-      secondaryButton: { value: $r('app.string.dm_delete'), fontColor: '#AD3131', action: () => this.remove(item.id) }
+      secondaryButton: { value: $r('app.string.dm_delete'), fontColor: '#E84026', action: () => this.remove(item.id) }
     });
   }
 
@@ -253,126 +254,153 @@ struct Devices {
 
   @Builder
   editor() {
-    Column({ space: 12 }) {
-      Text(this.editId ? $r('app.string.dm_edit_device') : $r('app.string.dm_add_device'))
-        .fontSize(22).fontWeight(FontWeight.Medium).fontColor(ANDROID_TEXT)
-      Text($r('app.string.dm_name')).fontSize(14).fontColor(ANDROID_SECONDARY)
-      TextInput({ text: this.name, placeholder: $r('app.string.dm_name_hint') })
-        .accessibilityText($r('app.string.dm_name'))
-        .maxLength(80).onChange((value: string) => { this.name = value; })
-      Text($r('app.string.dm_url')).fontSize(14).fontColor(ANDROID_SECONDARY)
-      TextInput({ text: this.address, placeholder: $r('app.string.viewer_device_url_hint') })
-        .type(InputType.Password).showPasswordIcon(false).enableAutoFill(false)
-        .accessibilityText($r('app.string.dm_url'))
-        .onChange((value: string) => { this.address = value; })
-      Text($r('app.string.dm_auth_hint')).fontSize(14).fontColor(ANDROID_SECONDARY)
-      Button($r('app.string.dm_save')).width('100%').backgroundColor(ANDROID_ACCENT).fontColor(ANDROID_BAR)
-        .onClick(() => this.save())
-      Button($r('app.string.dm_cancel')).width('100%').backgroundColor(ANDROID_BAR).fontColor(ANDROID_TEXT)
-        .onClick(() => this.closeEditor())
-    }.padding(16).width('100%').alignItems(HorizontalAlign.Start).enabled(!this.busy)
+    Column() {
+      Row({ space: 12 }) {
+        Button({ type: ButtonType.Circle }) { this.icon($r('sys.symbol.xmark'), 20, HM_TEXT) }
+          .width(HM_ICON_BUTTON).height(HM_ICON_BUTTON).padding(0).backgroundColor(HM_FILL)
+          .accessibilityText($r('app.string.dm_cancel')).onClick(() => this.closeEditor())
+        Text(this.editId ? $r('app.string.dm_edit_device') : $r('app.string.dm_add_device'))
+          .fontSize(20).fontWeight(FontWeight.Bold).fontColor(HM_TEXT).layoutWeight(1)
+      }.width('100%').height(HM_TITLE_BAR_HEIGHT)
+      Column({ space: 8 }) {
+        Text($r('app.string.dm_name')).fontSize(14).fontWeight(FontWeight.Medium).fontColor(HM_TEXT_SECONDARY)
+          .padding({ left: 12, top: 8 })
+        TextInput({ text: this.name, placeholder: $r('app.string.dm_name_hint') }).attributeModifier(hmInput)
+          .accessibilityText($r('app.string.dm_name'))
+          .maxLength(80).onChange((value: string) => { this.name = value; })
+        Text($r('app.string.dm_url')).fontSize(14).fontWeight(FontWeight.Medium).fontColor(HM_TEXT_SECONDARY)
+          .padding({ left: 12, top: 8 })
+        TextInput({ text: this.address, placeholder: $r('app.string.viewer_device_url_hint') }).attributeModifier(hmInput)
+          .type(InputType.Password).showPasswordIcon(false).enableAutoFill(false)
+          .accessibilityText($r('app.string.dm_url'))
+          .onChange((value: string) => { this.address = value; })
+        Text($r('app.string.dm_auth_hint')).fontSize(12).fontColor(HM_TEXT_TERTIARY).padding({ left: 12, right: 12, bottom: 8 })
+      }.attributeModifier(hmCard).padding(16).alignItems(HorizontalAlign.Start).margin({ top: 8 })
+      Column({ space: 12 }) {
+        Button($r('app.string.dm_save')).attributeModifier(hmPrimaryButton).width('100%').onClick(() => this.save())
+        Button($r('app.string.dm_cancel')).attributeModifier(hmSecondaryButton).width('100%').onClick(() => this.closeEditor())
+      }.width('100%').margin({ top: 24 })
+    }.padding({ left: 16, right: 16, bottom: 24 }).width('100%').alignItems(HorizontalAlign.Start).enabled(!this.busy)
   }
 
   @Builder
-  icon(symbol: Resource, size: number, color: string) {
+  icon(symbol: Resource, size: number, color: ResourceColor) {
     SymbolGlyph(symbol).fontSize(`${size}vp`).fontColor([color]).accessibilityLevel('no')
   }
 
   @Builder
+  roundButton(symbol: Resource, label: Resource, run: () => void) {
+    Button({ type: ButtonType.Circle }) { this.icon(symbol, 20, HM_TEXT) }
+      .width(HM_ICON_BUTTON).height(HM_ICON_BUTTON).padding(0).backgroundColor(HM_FILL)
+      .accessibilityText(label).onClick(run)
+  }
+
+  @Builder
   homeToolbar() {
-    Row({ space: 4 }) {
+    Column() {
       if (this.searching) {
-        Button({ type: ButtonType.Circle }) { this.icon($r('sys.symbol.arrow_left'), 23, ANDROID_TEXT) }
-          .width(48).height(48).padding(0).backgroundColor(Color.Transparent)
-          .accessibilityText($r('app.string.home_ui_close_search')).onClick(() => this.closeSearch())
-        Search({ value: this.query, placeholder: $r('app.string.dm_search') })
-          .layoutWeight(1).defaultFocus(true).accessibilityText($r('app.string.dm_search'))
-          .onChange((value: string) => { this.query = value; this.fabHidden = false; })
+        Row({ space: 12 }) {
+          this.roundButton($r('sys.symbol.arrow_left'), $r('app.string.home_ui_close_search'), () => this.closeSearch())
+          Search({ value: this.query, placeholder: $r('app.string.dm_search') })
+            .layoutWeight(1).height(40).defaultFocus(true).accessibilityText($r('app.string.dm_search'))
+            .backgroundColor(HM_FILL).onChange((value: string) => { this.query = value; this.fabHidden = false; })
+        }.width('100%').height(HM_TITLE_BAR_HEIGHT)
       } else {
-        Text($r('app.string.home_ui_title')).fontSize(20).fontWeight(FontWeight.Medium).fontColor(ANDROID_TEXT)
-          .layoutWeight(1)
-        Button({ type: ButtonType.Circle }) { this.icon($r('sys.symbol.magnifyingglass'), 24, ANDROID_TEXT) }
-          .width(48).height(48).padding(0).backgroundColor(Color.Transparent)
-          .accessibilityText($r('app.string.dm_search')).onClick(() => { this.searching = true; })
-        Button({ type: ButtonType.Circle }) { this.icon($r('sys.symbol.gearshape'), 24, ANDROID_TEXT) }
-          .width(48).height(48).padding(0).backgroundColor(Color.Transparent)
-          .accessibilityText($r('app.string.home_ui_settings')).onClick(() => this.openSettings())
+        Row({ space: 12 }) {
+          Blank().layoutWeight(1)
+          this.roundButton($r('sys.symbol.magnifyingglass'), $r('app.string.dm_search'), () => { this.searching = true; })
+          this.roundButton($r('sys.symbol.gearshape'), $r('app.string.home_ui_settings'), () => this.openSettings())
+        }.width('100%').height(HM_TITLE_BAR_HEIGHT)
+        Column({ space: 2 }) {
+          Text($r('app.string.home_ui_title')).fontSize(30).fontWeight(FontWeight.Bold).fontColor(HM_TEXT)
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          if (!this.loading && this.items.length > 0) {
+            Text($r('app.string.home_ui_count', `${this.items.length}`)).fontSize(14).fontColor(HM_TEXT_SECONDARY)
+          }
+        }.width('100%').alignItems(HorizontalAlign.Start).padding({ bottom: 12 })
       }
-    }.width('100%').constraintSize({ minHeight: ANDROID_TOOLBAR_HEIGHT })
-      .padding({ left: this.searching ? 4 : 16, right: 4 }).backgroundColor(ANDROID_BAR)
+    }.width('100%').padding({ left: 16, right: 16 }).backgroundColor(HM_BG)
   }
 
   @Builder
   deviceRow(item: DeviceItem) {
-    Row() {
+    Row({ space: 4 }) {
       Button({ type: ButtonType.Normal }) {
-        Row({ space: 10 }) {
-          Image($r('app.media.home_ui_camera')).width(48).height(48).objectFit(ImageFit.Contain)
-            .accessibilityLevel('no')
-          Column() {
-            Text(item.name).fontSize(20).fontColor(ANDROID_TEXT)
+        Row({ space: 12 }) {
+          Stack() { this.icon($r('sys.symbol.video_fill'), 22, HM_BRAND) }
+            .width(44).height(44).borderRadius(14).backgroundColor(HM_BRAND_TINT)
+          Column({ space: 4 }) {
+            Text(item.name).fontSize(16).fontWeight(FontWeight.Medium).fontColor(HM_TEXT)
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            Text(item.endpoint).fontSize(12).fontWeight(FontWeight.Bold).fontColor('#A6A6FF')
+            Text(item.endpoint).fontSize(12).fontColor(HM_TEXT_SECONDARY)
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-        }.width('100%').padding(5)
-      }.layoutWeight(1).height('auto').padding(0).backgroundColor(Color.Transparent)
+        }.width('100%').padding({ left: 12, top: 12, bottom: 12 })
+      }.layoutWeight(1).height('auto').padding(0).borderRadius(20).backgroundColor(Color.Transparent)
         .accessibilityText($r('app.string.home_ui_play_camera', item.name, item.endpoint))
         .onClick(() => { if (!this.rowMenuId) this.play(item); })
         .gesture(LongPressGesture({ repeat: false }).onAction(() => { this.rowMenuId = item.id; }))
-      Button({ type: ButtonType.Circle }) { this.icon($r('sys.symbol.more'), 22, ANDROID_SECONDARY) }
-        .width(48).height(48).padding(0).backgroundColor(Color.Transparent)
+      Button({ type: ButtonType.Circle }) { this.icon($r('sys.symbol.more'), 20, HM_TEXT_SECONDARY) }
+        .width(HM_ICON_BUTTON).height(HM_ICON_BUTTON).padding(0).backgroundColor(Color.Transparent).margin({ right: 8 })
         .accessibilityText($r('app.string.home_ui_camera_actions', item.name))
         .onClick(() => { this.rowMenuId = item.id; })
         .bindMenu(this.rowMenuId === item.id, this.rowActions(item), {
           onDisappear: () => { if (this.rowMenuId === item.id) this.rowMenuId = ''; }
         })
-    }.width('100%')
+    }.width('100%').borderRadius(20).backgroundColor(HM_CARD)
   }
 
   @Builder
   listArea() {
     if (this.loading || this.loadFailed || this.matches().length === 0) {
       Scroll() {
-        Column({ space: 8 }) {
+        Column({ space: 12 }) {
           if (this.loading) {
-            Text($r('app.string.dm_loading')).fontColor(ANDROID_SECONDARY)
+            LoadingProgress().width(40).height(40).color(HM_BRAND)
+            Text($r('app.string.dm_loading')).fontSize(14).fontColor(HM_TEXT_SECONDARY)
           } else if (this.loadFailed) {
-            Text($r('app.string.dm_store_error')).textAlign(TextAlign.Center).fontColor(ANDROID_TEXT)
-            Button($r('app.string.dm_retry')).onClick(() => this.refresh())
+            this.emptyIcon($r('sys.symbol.exclamationmark_circle'))
+            Text($r('app.string.dm_store_error')).fontSize(16).textAlign(TextAlign.Center).fontColor(HM_TEXT)
+            Button($r('app.string.dm_retry')).attributeModifier(hmSecondaryButton).padding({ left: 24, right: 24 })
+              .onClick(() => this.refresh())
           } else if (this.items.length > 0) {
-            Text($r('app.string.dm_no_matches')).textAlign(TextAlign.Center).fontColor(ANDROID_TEXT)
-            Text($r('app.string.dm_search_hint')).textAlign(TextAlign.Center).fontColor(ANDROID_SECONDARY)
+            this.emptyIcon($r('sys.symbol.magnifyingglass'))
+            Text($r('app.string.dm_no_matches')).fontSize(16).textAlign(TextAlign.Center).fontColor(HM_TEXT)
+            Text($r('app.string.dm_search_hint')).fontSize(14).textAlign(TextAlign.Center).fontColor(HM_TEXT_SECONDARY)
           } else {
-            Image($r('app.media.home_ui_empty')).width(112).height(112).objectFit(ImageFit.Contain).opacity(0.8)
-              .accessibilityText($r('app.string.dm_empty'))
+            this.emptyIcon($r('sys.symbol.video'))
+            Text($r('app.string.dm_empty')).fontSize(16).fontWeight(FontWeight.Medium).textAlign(TextAlign.Center)
+              .fontColor(HM_TEXT)
+            Text($r('app.string.home_ui_empty_hint')).fontSize(14).textAlign(TextAlign.Center).fontColor(HM_TEXT_SECONDARY)
           }
-        }.width('100%').padding(12)
+        }.width('100%').padding(32)
       }.width('100%').height('100%').align(Alignment.Center)
         .contentEndOffset(this.loadFailed ? FAB_SIZE + FAB_BOTTOM : 0)
     } else {
-      List() {
+      List({ space: 12 }) {
         ForEach(this.matches(), (item: DeviceItem) => {
           ListItem() { this.deviceRow(item) }
         }, (item: DeviceItem) => JSON.stringify(item))
-      }.width('100%').height('100%').divider({ strokeWidth: 1, color: ANDROID_DIVIDER })
-        .contentEndOffset(FAB_SIZE + FAB_BOTTOM - SERVICE_HEIGHT + 8)
+      }.width('100%').height('100%').padding({ left: 16, right: 16 }).edgeEffect(EdgeEffect.Spring)
+        .contentStartOffset(4).contentEndOffset(FAB_SIZE + FAB_BOTTOM - SERVICE_HEIGHT + 8)
         .onScrollIndex((first: number) => this.onListPosition(first))
         .onScrollStop(() => { this.fabHidden = false; })
     }
   }
 
   @Builder
-  addChoice(label: Resource, image: Resource, iconSize: number, available: boolean, action: () => void) {
+  emptyIcon(symbol: Resource) {
+    Stack() { this.icon(symbol, 36, HM_BRAND) }.width(88).height(88).borderRadius(44).backgroundColor(HM_BRAND_TINT)
+  }
+
+  @Builder
+  addChoice(label: Resource, symbol: Resource, available: boolean, action: () => void) {
     Button({ type: ButtonType.Normal }) {
-      Row({ space: 10 }) {
-        Text(label).fontSize(14).fontColor(ANDROID_TEXT).backgroundColor('#333333')
-          .borderRadius(4).padding({ left: 8, right: 8, top: 6, bottom: 6 }).flexShrink(1)
-        Stack() {
-          Image(image).width(iconSize).height(iconSize).objectFit(ImageFit.Contain).accessibilityLevel('no')
-        }.width(40).height(40).borderRadius(20).backgroundColor(ANDROID_ACCENT)
-      }.width('100%').justifyContent(FlexAlign.End).padding({ top: 4, bottom: 4 })
-    }.width('100%').height('auto').padding(0).backgroundColor(Color.Transparent)
+      Row({ space: 12 }) {
+        this.icon(symbol, 20, HM_TEXT)
+        Text(label).fontSize(16).fontColor(HM_TEXT).layoutWeight(1).maxLines(2)
+      }.width('100%').padding({ left: 12, right: 12 }).constraintSize({ minHeight: 48 })
+    }.width('100%').height('auto').padding(0).borderRadius(12).backgroundColor(Color.Transparent)
       .enabled(available).accessibilityText(label)
       .onClick(() => { this.adding = false; action(); })
   }
@@ -380,47 +408,54 @@ struct Devices {
   @Builder
   addChoices() {
     Scroll() {
-      Column({ space: 6 }) {
-        this.addChoice($r('app.string.home_ui_add_onvif'), $r('app.media.home_ui_onvif'), 24, true,
+      Column() {
+        this.addChoice($r('app.string.home_ui_add_onvif'), $r('sys.symbol.dot_radiowaves_left_and_right'), true,
           () => { this.open('pages/OnvifScan'); })
-        this.addChoice($r('app.string.home_ui_add_ip'), $r('app.media.home_ui_add'), 32, true,
+        this.addChoice($r('app.string.home_ui_add_ip'), $r('sys.symbol.square_and_pencil'), true,
           () => { this.startEditor('', { name: '', url: '' }); })
         this.addChoice(this.canScan ? $r('app.string.home_ui_scan_qr') : $r('app.string.home_ui_scan_unavailable'),
-          $r('app.media.home_ui_qrcode'), 32, this.canScan, () => { this.scan(); })
-      }.width('100%').padding({ left: 4, right: 8 })
-    }.scrollBar(BarState.Auto)
+          $r('sys.symbol.qrcode'), this.canScan, () => { this.scan(); })
+      }.width('100%').padding(4)
+    }.scrollBar(BarState.Off)
   }
 
   @Builder
   fab() {
     Button({ type: ButtonType.Circle }) {
-      this.icon(this.adding ? $r('sys.symbol.xmark') : $r('sys.symbol.plus'), 20, ANDROID_TEXT)
-    }.width(FAB_SIZE).height(FAB_SIZE).padding(0).backgroundColor(ANDROID_ACCENT).shadow(ShadowStyle.OUTER_DEFAULT_MD)
+      this.icon(this.adding ? $r('sys.symbol.xmark') : $r('sys.symbol.plus'), 24, HM_ON_BRAND)
+    }.width(FAB_SIZE).height(FAB_SIZE).padding(0).backgroundColor(HM_BRAND).shadow(ShadowStyle.OUTER_DEFAULT_MD)
       .margin({ right: FAB_RIGHT, bottom: FAB_BOTTOM })
       .accessibilityText(this.adding ? $r('app.string.home_ui_close_add') : $r('app.string.dm_add_device'))
       .onClick(() => { this.adding = !this.adding; })
-      .bindPopup(this.adding, { builder: this.addChoices, placement: Placement.TopRight, targetSpace: 10,
-        width: Math.max(1, Math.min(252, this.pageWidth - 20)), enableArrow: false, popupColor: Color.Transparent, backgroundBlurStyle: BlurStyle.NONE,
-        shadow: { radius: 0 }, radius: 0, mask: { color: Color.Transparent }, focusable: true, autoCancel: true,
+      .bindPopup(this.adding, { builder: this.addChoices, placement: Placement.TopRight, targetSpace: 12,
+        width: Math.max(1, Math.min(240, this.pageWidth - 32)), enableArrow: false, popupColor: HM_POPUP,
+        backgroundBlurStyle: BlurStyle.NONE, radius: 20, mask: { color: HM_MASK }, focusable: true, autoCancel: true,
         onStateChange: (event) => { if (!event.isVisible) this.adding = false; } })
   }
 
   @Builder
   serviceBar() {
-    Divider().strokeWidth(1).color(ANDROID_DIVIDER)
     Button({ type: ButtonType.Normal }) {
-      Row() {
-        Image($r('app.media.home_ui_wifi')).width(32).height(32).objectFit(ImageFit.Contain).accessibilityLevel('no')
-        Text($r('app.string.home_ui_local_service')).fontSize(14).fontColor(ANDROID_TEXT)
-          .textAlign(TextAlign.Center).layoutWeight(1).margin({ left: this.pageWidth >= 320 ? 67 : 6 })
-      }.width('100%').padding({ left: 10, right: FAB_RIGHT + FAB_SIZE + 6, top: 6, bottom: 6 })
-    }.width('100%').height('auto').constraintSize({ minHeight: SERVICE_HEIGHT }).padding(0).backgroundColor(ANDROID_BG)
+      Row({ space: 12 }) {
+        Stack() { this.icon($r('sys.symbol.camera_fill'), 20, HM_ON_BRAND) }
+          .width(40).height(40).borderRadius(20).backgroundColor(HM_BRAND)
+        Column({ space: 2 }) {
+          Text($r('app.string.home_ui_local_service')).fontSize(16).fontWeight(FontWeight.Medium).fontColor(HM_TEXT)
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          if (this.pageWidth >= 320) {
+            Text($r('app.string.home_ui_local_hint')).fontSize(12).fontColor(HM_TEXT_SECONDARY)
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+      }.width('100%').padding({ left: 16, right: FAB_RIGHT + FAB_SIZE + 6, top: 8, bottom: 8 })
+    }.width('100%').height('auto').constraintSize({ minHeight: SERVICE_HEIGHT }).padding(0)
+      .borderRadius({ topLeft: 24, topRight: 24 }).backgroundColor(HM_CARD).shadow(ShadowStyle.OUTER_DEFAULT_XS)
       .accessibilityText($r('app.string.home_ui_local_service')).onClick(() => this.open('pages/Index'))
   }
 
   build() {
-    // Keep the default system/keyboard safe area. In the reference the 56dp FAB
-    // straddles the footer divider. Only trailing, unlabelled footer space is covered.
+    // Keep the default system/keyboard safe area. The 56vp FAB straddles the top edge of the
+    // service bar; only trailing, unlabelled bar space is covered.
     Column() {
       if (this.editing) {
         Scroll() { this.editor() }.width('100%').height('100%').align(Alignment.TopStart)
@@ -434,7 +469,7 @@ struct Devices {
           if (!this.fabHidden) { this.fab() }
         }.layoutWeight(1).width('100%')
       }
-    }.width('100%').height('100%').backgroundColor(ANDROID_BG).enabled(!this.busy)
+    }.width('100%').height('100%').backgroundColor(HM_BG).enabled(!this.busy)
       .onAreaChange((_old: Area, area: Area) => {
         this.pageWidth = Number(area.width);
       })

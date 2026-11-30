@@ -3,7 +3,7 @@ import { util } from '@kit.ArkTS';
 import { fileIo, fileUri, picker } from '@kit.CoreFileKit';
 import { archiveOrigin, RemoteArchive, RemoteArchiveClient, REMOTE_FILE_BYTES } from '../util/RemoteArchiveClient';
 
-import { ANDROID_ACCENT, ANDROID_BG, ANDROID_DIVIDER, ANDROID_SECONDARY, ANDROID_TEXT } from '../components/AndroidTheme';
+import { HM_BG, HM_BRAND, HM_DIVIDER, HM_TEXT, HM_TEXT_SECONDARY } from '../components/HarmonyTheme';
 import { MgrAction, MgrIcon, MgrMore, MgrToolbar } from '../components/MgrToolbar';
 
 interface RemoteArchivesParams { url?: string }
@@ -199,68 +199,66 @@ struct RemoteArchives {
   }
 
   build() {
-    WithTheme({ colorMode: ThemeColorMode.DARK }) {
-      Column() {
-        MgrToolbar({ title: $r('app.string.addon_remote_title') }) {
-          if (this.rows.length && !this.busy) {
-            MgrIcon({ icon: $r('sys.symbol.list_bullet'), label: $r('app.string.mgr_ui_choose_recording'),
-              action: () => { this.category = -1; this.pickerOpen = true; } })
-          }
+    Column() {
+      MgrToolbar({ title: $r('app.string.addon_remote_title') }) {
+        if (this.rows.length && !this.busy) {
+          MgrIcon({ icon: $r('sys.symbol.list_bullet'), label: $r('app.string.mgr_ui_choose_recording'),
+            action: () => { this.category = -1; this.pickerOpen = true; } })
         }
-        Scroll() {
-          Column({ space: 8 }) {
-            Text($r('app.string.mgr_ui_server_ext')).fontSize(14).fontColor(ANDROID_ACCENT)
-            TextInput({ text: this.origin, placeholder: $r('app.string.addon_remote_address') })
-              .type(/[@?#]/.test(this.origin) ? InputType.Password : InputType.Normal)
-              .showPasswordIcon(false).enableAutoFill(false).copyOption(CopyOptions.None)
-              .onChange((value: string) => this.changeOrigin(value))
-            Text($r('app.string.addon_remote_trust')).fontSize(12).fontColor(ANDROID_SECONDARY)
-            Row({ space: 6 }) {
-              TextInput({ text: this.user, placeholder: $r('app.string.addon_remote_user') }).layoutWeight(1)
-                .type(InputType.Password).showPasswordIcon(false).enableAutoFill(false).copyOption(CopyOptions.None)
-                .onChange((v: string) => { this.reset(); this.user = v; this.status = $r('app.string.addon_remote_reload'); })
-              TextInput({ text: this.password, placeholder: $r('app.string.addon_remote_password') }).layoutWeight(1)
-                .type(InputType.Password).showPasswordIcon(false).enableAutoFill(false).copyOption(CopyOptions.None)
-                .onChange((v: string) => { this.reset(); this.password = v; this.status = $r('app.string.addon_remote_reload'); })
+      }
+      Scroll() {
+        Column({ space: 8 }) {
+          Text($r('app.string.mgr_ui_server_ext')).fontSize(14).fontColor(HM_BRAND)
+          TextInput({ text: this.origin, placeholder: $r('app.string.addon_remote_address') })
+            .type(/[@?#]/.test(this.origin) ? InputType.Password : InputType.Normal)
+            .showPasswordIcon(false).enableAutoFill(false).copyOption(CopyOptions.None)
+            .onChange((value: string) => this.changeOrigin(value))
+          Text($r('app.string.addon_remote_trust')).fontSize(12).fontColor(HM_TEXT_SECONDARY)
+          Row({ space: 6 }) {
+            TextInput({ text: this.user, placeholder: $r('app.string.addon_remote_user') }).layoutWeight(1)
+              .type(InputType.Password).showPasswordIcon(false).enableAutoFill(false).copyOption(CopyOptions.None)
+              .onChange((v: string) => { this.reset(); this.user = v; this.status = $r('app.string.addon_remote_reload'); })
+            TextInput({ text: this.password, placeholder: $r('app.string.addon_remote_password') }).layoutWeight(1)
+              .type(InputType.Password).showPasswordIcon(false).enableAutoFill(false).copyOption(CopyOptions.None)
+              .onChange((v: string) => { this.reset(); this.password = v; this.status = $r('app.string.addon_remote_reload'); })
+          }
+          Row() {
+            MgrAction({ label: $r('app.string.addon_remote_load'), enabledAction: !this.busy, action: () => this.confirmServer() })
+            if (this.busy) {
+              MgrAction({ label: $r('app.string.addon_remote_cancel'), action: () => { this.reset(); this.status = $r('app.string.addon_remote_cancelled'); } })
             }
-            Row() {
-              MgrAction({ label: $r('app.string.addon_remote_load'), enabledAction: !this.busy, action: () => this.confirmServer() })
-              if (this.busy) {
-                MgrAction({ label: $r('app.string.addon_remote_cancel'), action: () => { this.reset(); this.status = $r('app.string.addon_remote_cancelled'); } })
-              }
-            }
-            Divider().color(ANDROID_DIVIDER)
-            Text(this.status).fontSize(14).fontColor(ANDROID_SECONDARY)
-            if (this.rows.length && !this.busy) {
-              MgrAction({ label: $r('app.string.mgr_ui_choose_recording'), action: () => { this.category = -1; this.pickerOpen = true; } })
-            }
-            if (this.video) {
-              Video({ src: this.video }).width('100%').height(180).controls(true).autoPlay(true)
-                .onError(() => { this.status = $r('app.string.addon_remote_play_failed'); })
-              Text(this.playing).fontColor(ANDROID_TEXT).fontSize(14)
-              MgrAction({ label: $r('app.string.addon_remote_close'), action: () => this.stopVideo() })
-            }
-          }.width('100%').alignItems(HorizontalAlign.Start).padding(16)
-        }.width('100%').layoutWeight(1).align(Alignment.TopStart)
-      }.width('100%').height('100%').backgroundColor(ANDROID_BG)
-      .bindSheet($$this.pickerOpen, this.archivePicker(), { preferType: SheetType.CENTER, height: '60%',
-        showClose: false, dragBar: false, backgroundColor: ANDROID_BG })
-    }
+          }
+          Divider().color(HM_DIVIDER)
+          Text(this.status).fontSize(14).fontColor(HM_TEXT_SECONDARY)
+          if (this.rows.length && !this.busy) {
+            MgrAction({ label: $r('app.string.mgr_ui_choose_recording'), action: () => { this.category = -1; this.pickerOpen = true; } })
+          }
+          if (this.video) {
+            Video({ src: this.video }).width('100%').height(180).controls(true).autoPlay(true)
+              .onError(() => { this.status = $r('app.string.addon_remote_play_failed'); })
+            Text(this.playing).fontColor(HM_TEXT).fontSize(14)
+            MgrAction({ label: $r('app.string.addon_remote_close'), action: () => this.stopVideo() })
+          }
+        }.width('100%').alignItems(HorizontalAlign.Start).padding(16)
+      }.width('100%').layoutWeight(1).align(Alignment.TopStart)
+    }.width('100%').height('100%').backgroundColor(HM_BG)
+    .bindSheet($$this.pickerOpen, this.archivePicker(), { preferType: SheetType.CENTER, height: '60%',
+      showClose: false, dragBar: false, backgroundColor: HM_BG })
   }
 
   @Builder archivePicker() {
     Column() {
       Text(this.category === -1 ? $r('app.string.mgr_ui_choose_recording') :
         this.category === 0 ? $r('app.string.addon_remote_manual') : $r('app.string.addon_remote_motion'))
-        .fontSize(20).fontWeight(FontWeight.Medium).fontColor(ANDROID_TEXT).width('100%').padding(16)
+        .fontSize(20).fontWeight(FontWeight.Medium).fontColor(HM_TEXT).width('100%').padding(16)
       List() {
         if (this.category === -1) {
           ForEach([0, 1], (group: number) => {
             ListItem() {
               Row({ space: 8 }) {
                 Text(group === 0 ? $r('app.string.addon_remote_manual') : $r('app.string.addon_remote_motion'))
-                  .fontSize(16).fontColor(ANDROID_TEXT)
-                Text(`(${this.groupRows(group).length})`).fontSize(16).fontColor(ANDROID_SECONDARY)
+                  .fontSize(16).fontColor(HM_TEXT)
+                Text(`(${this.groupRows(group).length})`).fontSize(16).fontColor(HM_TEXT_SECONDARY)
               }.width('100%').height(52).padding({ left: 16, right: 16 }).enabled(this.groupRows(group).length > 0)
                 .onClick(() => { this.category = group; })
             }
@@ -270,8 +268,8 @@ struct RemoteArchives {
             ListItem() {
               Row({ space: 8 }) {
                 Column({ space: 3 }) {
-                  Text(item.name).fontColor(ANDROID_TEXT).fontSize(16)
-                  if (item.size >= 0) { Text(`${(item.size / 1048576).toFixed(1)} MiB`).fontColor(ANDROID_SECONDARY).fontSize(12) }
+                  Text(item.name).fontColor(HM_TEXT).fontSize(16)
+                  if (item.size >= 0) { Text(`${(item.size / 1048576).toFixed(1)} MiB`).fontColor(HM_TEXT_SECONDARY).fontSize(12) }
                 }.alignItems(HorizontalAlign.Start).layoutWeight(1)
                 MgrMore() { this.fileMenu(item) }
               }.width('100%').constraintSize({ minHeight: 52 }).padding({ left: 16, right: 4 })
@@ -280,14 +278,14 @@ struct RemoteArchives {
             }
           }, (item: RemoteArchive) => item.key)
         }
-      }.width('100%').layoutWeight(1).divider({ strokeWidth: 1, color: ANDROID_DIVIDER })
+      }.width('100%').layoutWeight(1).divider({ strokeWidth: 1, color: HM_DIVIDER })
       Row() {
         if (this.category !== -1) {
           MgrAction({ label: $r('app.string.mgr_ui_back'), action: () => { this.category = -1; } })
         }
         MgrAction({ label: $r('app.string.addon_remote_cancel'), action: () => { this.pickerOpen = false; } })
       }.width('100%').justifyContent(FlexAlign.End).padding(4)
-    }.width('100%').height('100%').backgroundColor(ANDROID_BG)
+    }.width('100%').height('100%').backgroundColor(HM_BG)
   }
 
   @Builder fileMenu(item: RemoteArchive) {

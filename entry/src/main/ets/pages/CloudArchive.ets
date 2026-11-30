@@ -1,5 +1,5 @@
 import { common } from '@kit.AbilityKit';
-import { ANDROID_BG, ANDROID_DIVIDER, ANDROID_SECONDARY, ANDROID_TEXT } from '../components/AndroidTheme';
+import { HM_BG, HM_DIVIDER, HM_TEXT, HM_TEXT_SECONDARY } from '../components/HarmonyTheme';
 import { SettingsSection, SettingsToolbar, SettingsWarning, settingsAction, settingsField } from '../components/ExtensionSettings';
 import { ArchiveRow, CloudArchiveService, recordings } from '../service/CloudArchiveService';
 import { Challenge, validClient } from '../util/CloudArchiveProtocol';
@@ -121,50 +121,48 @@ struct CloudArchive {
     } finally { if (ticket === this.ticket) { this.busy = false; this.refresh(); } }
   }
   build() {
-    WithTheme({ colorMode: ThemeColorMode.DARK }) {
-      Column() {
-        SettingsToolbar({ title: $r('app.string.addon_cloud_title') })
-        Scroll() {
-          Column({ space: 12 }) {
-            Text($r('app.string.addon_cloud_setup')).fontSize(16).fontColor(ANDROID_TEXT)
-            TextInput({ text: this.client, placeholder: $r('app.string.addon_cloud_client') }).attributeModifier(settingsField)
-              .enabled(!this.busy && !this.connected).onChange((value: string) => { this.client = value; })
-            if (!this.connected) {
-              TextInput({ text: this.tenant, placeholder: $r('app.string.addon_cloud_tenant') }).attributeModifier(settingsField)
-                .enabled(!this.busy).onChange((value: string) => { this.tenant = value; })
-              Button($r('app.string.addon_cloud_connect')).attributeModifier(settingsAction).enabled(!this.busy).onClick(() => this.askConnect())
-            } else {
-              Text($r('app.string.addon_cloud_saved')).fontSize(16).fontColor(ANDROID_TEXT)
-            }
-            Button($r('app.string.addon_cloud_signout')).attributeModifier(settingsAction).onClick(() => this.disconnect())
-            if (this.code) {
-              Divider().color(ANDROID_DIVIDER)
-              Text(this.uri).fontColor(ANDROID_TEXT).fontSize(16).fontWeight(FontWeight.Bold)
-              Text($r('app.string.addon_cloud_device_code', this.code)).fontSize(20).fontWeight(FontWeight.Medium).fontColor(ANDROID_TEXT)
-              SettingsWarning($r('app.string.addon_cloud_code_warning'))
-            }
-            if (this.busy) {
-              Button($r('app.string.addon_cloud_stop')).attributeModifier(settingsAction).onClick(() => { this.stop(); this.status = $r('app.string.addon_cloud_stopped'); })
-            }
-            if (this.status) { Text(this.status).fontSize(16).fontColor(ANDROID_TEXT) }
-            Divider().color(ANDROID_DIVIDER)
-            SettingsSection($r('app.string.addon_cloud_recordings'))
-            Text($r('app.string.addon_cloud_manual')).fontSize(14).fontColor(ANDROID_TEXT)
-            Button($r('app.string.addon_cloud_refresh')).attributeModifier(settingsAction).enabled(!this.busy).onClick(() => { this.restore(); this.refresh(); })
-            if (this.rows.length === 0) { Text($r('app.string.addon_cloud_empty')).fontSize(14).fontColor(ANDROID_SECONDARY) }
-            ForEach(this.rows, (row: ArchiveRow) => {
-              Column({ space: 8 }) {
-                Divider().color(ANDROID_DIVIDER)
-                Text(row.name).fontSize(16).fontColor(ANDROID_TEXT)
-                if (!this.busy && this.connected && this.cleanKey === row.name + row.identity) {
-                  Button($r('app.string.addon_cloud_clean')).attributeModifier(settingsAction).onClick(() => this.askClean(row))
-                }
-                Button($r('app.string.addon_cloud_upload', row.size)).attributeModifier(settingsAction).enabled(!!this.connected && !this.busy).onClick(() => this.askUpload(row))
-              }.width('100%').alignItems(HorizontalAlign.Start)
-            }, (row: ArchiveRow) => row.name + row.identity)
-          }.alignItems(HorizontalAlign.Start).padding(16).width('100%')
-        }.width('100%').layoutWeight(1).align(Alignment.TopStart)
-      }.width('100%').height('100%').backgroundColor(ANDROID_BG)
-    }
+    Column() {
+      SettingsToolbar({ title: $r('app.string.addon_cloud_title') })
+      Scroll() {
+        Column({ space: 12 }) {
+          Text($r('app.string.addon_cloud_setup')).fontSize(16).fontColor(HM_TEXT)
+          TextInput({ text: this.client, placeholder: $r('app.string.addon_cloud_client') }).attributeModifier(settingsField)
+            .enabled(!this.busy && !this.connected).onChange((value: string) => { this.client = value; })
+          if (!this.connected) {
+            TextInput({ text: this.tenant, placeholder: $r('app.string.addon_cloud_tenant') }).attributeModifier(settingsField)
+              .enabled(!this.busy).onChange((value: string) => { this.tenant = value; })
+            Button($r('app.string.addon_cloud_connect')).attributeModifier(settingsAction).enabled(!this.busy).onClick(() => this.askConnect())
+          } else {
+            Text($r('app.string.addon_cloud_saved')).fontSize(16).fontColor(HM_TEXT)
+          }
+          Button($r('app.string.addon_cloud_signout')).attributeModifier(settingsAction).onClick(() => this.disconnect())
+          if (this.code) {
+            Divider().color(HM_DIVIDER)
+            Text(this.uri).fontColor(HM_TEXT).fontSize(16).fontWeight(FontWeight.Bold)
+            Text($r('app.string.addon_cloud_device_code', this.code)).fontSize(20).fontWeight(FontWeight.Medium).fontColor(HM_TEXT)
+            SettingsWarning($r('app.string.addon_cloud_code_warning'))
+          }
+          if (this.busy) {
+            Button($r('app.string.addon_cloud_stop')).attributeModifier(settingsAction).onClick(() => { this.stop(); this.status = $r('app.string.addon_cloud_stopped'); })
+          }
+          if (this.status) { Text(this.status).fontSize(16).fontColor(HM_TEXT) }
+          Divider().color(HM_DIVIDER)
+          SettingsSection($r('app.string.addon_cloud_recordings'))
+          Text($r('app.string.addon_cloud_manual')).fontSize(14).fontColor(HM_TEXT)
+          Button($r('app.string.addon_cloud_refresh')).attributeModifier(settingsAction).enabled(!this.busy).onClick(() => { this.restore(); this.refresh(); })
+          if (this.rows.length === 0) { Text($r('app.string.addon_cloud_empty')).fontSize(14).fontColor(HM_TEXT_SECONDARY) }
+          ForEach(this.rows, (row: ArchiveRow) => {
+            Column({ space: 8 }) {
+              Divider().color(HM_DIVIDER)
+              Text(row.name).fontSize(16).fontColor(HM_TEXT)
+              if (!this.busy && this.connected && this.cleanKey === row.name + row.identity) {
+                Button($r('app.string.addon_cloud_clean')).attributeModifier(settingsAction).onClick(() => this.askClean(row))
+              }
+              Button($r('app.string.addon_cloud_upload', row.size)).attributeModifier(settingsAction).enabled(!!this.connected && !this.busy).onClick(() => this.askUpload(row))
+            }.width('100%').alignItems(HorizontalAlign.Start)
+          }, (row: ArchiveRow) => row.name + row.identity)
+        }.alignItems(HorizontalAlign.Start).padding(16).width('100%')
+      }.width('100%').layoutWeight(1).align(Alignment.TopStart)
+    }.width('100%').height('100%').backgroundColor(HM_BG)
   }
 }

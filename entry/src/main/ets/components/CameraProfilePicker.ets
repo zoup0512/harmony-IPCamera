@@ -1,4 +1,4 @@
-import { AndroidPreferenceValue } from './AndroidPreferenceValue';
+import { HmListRow } from './HmListRow';
 import { CameraDeviceOption, CameraResolution, CaptureFpsInfo, CaptureFpsRange, EncoderOption,
   FocusInfo } from '../model/CameraCapabilities';
 
@@ -122,37 +122,37 @@ export struct CameraProfilePicker {
     Column() {
       if (this.encoderOnly) {
         if (this.encoders.length > 0) {
-          AndroidPreferenceValue({ title: $r('app.string.cap_encoder'), summary: this.encoderText(), available: !this.cameraRunning })
+          HmListRow({ title: $r('app.string.cap_encoder'), summary: this.encoderText(), available: !this.cameraRunning })
             .enabled(!this.cameraRunning).bindMenu(this.encoderMenu())
         }
         if (this.profiles().length > 0) {
-          AndroidPreferenceValue({ title: 'H.264 Profile', summary: this.profileLabel(this.avcProfile), available: !this.cameraRunning })
+          HmListRow({ title: 'H.264 Profile', summary: this.profileLabel(this.avcProfile), available: !this.cameraRunning })
             .enabled(!this.cameraRunning).bindMenu(this.profileMenu())
         }
       } else {
         if (this.devices.length > 0) {
-          AndroidPreferenceValue({ title: $r('app.string.cap_lens'), summary: this.selectedLens(), available: !this.cameraRunning })
+          HmListRow({ title: $r('app.string.cap_lens'), summary: this.selectedLens(), available: !this.cameraRunning })
             .enabled(!this.cameraRunning).bindMenu(this.lensMenu())
         }
         if (this.resolutions.length > 0) {
-          AndroidPreferenceValue({ title: $r('app.string.cap_size'), summary: this.resolutionLabel(), available: !this.cameraRunning })
+          HmListRow({ title: $r('app.string.cap_size'), summary: this.resolutionLabel(), available: !this.cameraRunning })
             .enabled(!this.cameraRunning).bindMenu(this.sizeMenu())
         } else {
-          AndroidPreferenceValue({ title: $r('app.string.cap_size'), summary: $r('app.string.cap_no_sizes'), available: false })
+          HmListRow({ title: $r('app.string.cap_size'), summary: $r('app.string.cap_no_sizes'), available: false })
         }
         if (this.cameraRunning && this.focusInfo.modes.length > 0) {
-          AndroidPreferenceValue({ title: $r('app.string.cap_focus'), summary: this.focusLabel(this.focusInfo.active) })
+          HmListRow({ title: $r('app.string.cap_focus'), summary: this.focusLabel(this.focusInfo.active) })
             .bindMenu(this.focusMenu())
           if (this.focusInfo.active === 2 && this.focusInfo.modes.includes(2)) {
-            AndroidPreferenceValue({ title: $r('app.string.cap_focus_center') }).onClick(() => this.onFocusCenter())
+            HmListRow({ title: $r('app.string.cap_focus_center'), showArrow: false }).onClick(() => this.onFocusCenter())
           }
         }
         if (this.cameraRunning && this.fpsInfo.ranges.length > 0) {
-          AndroidPreferenceValue({ title: $r('app.string.cap_fps'),
+          HmListRow({ title: $r('app.string.cap_fps'),
             summary: this.fpsInfo.active ? rateLabel(this.fpsInfo.active) : $r('app.string.cap_choose_fps') })
             .bindMenu(this.rateMenu())
         } else if (this.cameraRunning && this.fpsInfo.active) {
-          AndroidPreferenceValue({ title: $r('app.string.cap_fps'), available: false,
+          HmListRow({ title: $r('app.string.cap_fps'), available: false,
             summary: `${rateLabel(this.fpsInfo.active)} · ${this.msg($r('app.string.cap_fps_readonly'))}` })
         }
       }

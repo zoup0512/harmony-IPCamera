@@ -2,7 +2,7 @@ import { util } from '@kit.ArkTS';
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
 import { LeaseRequest, ManagedIgdProfile, managedProfile, ServiceKind } from '../model/IgdLease';
 import { IgdGateway } from '../service/IgdGateway';
-import { ANDROID_ACCENT, ANDROID_BG, ANDROID_DIVIDER, ANDROID_TEXT } from '../components/AndroidTheme';
+import { HM_BG, HM_BRAND, HM_DIVIDER, HM_TEXT } from '../components/HarmonyTheme';
 import { SettingsToolbar, SettingsWarning, settingsAction, settingsField } from '../components/ExtensionSettings';
 
 @Entry
@@ -76,36 +76,34 @@ struct IgdLeaseSettings {
     finally { if (this.draft === d) this.reset(); }
   }
   build() {
-    WithTheme({ colorMode: ThemeColorMode.DARK }) {
-      Column() {
-        SettingsToolbar({ title: $r('app.string.igd_title') })
-        Scroll() {
-          Column({ space: 12 }) {
-            SettingsWarning($r('app.string.igd_risk'))
-            Text($r('app.string.igd_lifetime')).fontSize(15).fontColor(ANDROID_TEXT)
-            Divider().color(ANDROID_DIVIDER)
-            if (!this.provisioned) {
-              Text($r('app.string.igd_unprovisioned')).fontSize(16).fontColor(ANDROID_TEXT).fontWeight(FontWeight.Medium)
-            } else {
-              Row() {
-                Text($r('app.string.igd_enable')).fontSize(16).fontColor(ANDROID_TEXT).layoutWeight(1)
-                Toggle({ type: ToggleType.Switch, isOn: this.optedIn }).selectedColor(ANDROID_ACCENT).enabled(!this.busy)
-                  .onChange((on: boolean) => { if (!this.busy) this.enable(on); })
-              }.width('100%')
-              if (this.optedIn) {
-                SettingsWarning($r('app.string.igd_pair'))
-                Text(this.challenge).fontSize(18).fontColor(ANDROID_TEXT).copyOption(CopyOptions.LocalDevice)
-                TextInput({ text: this.url, placeholder: $r('app.string.igd_url') }).attributeModifier(settingsField).enabled(!this.busy)
-                  .enableAutoFill(false).onChange((v: string) => { this.url = v; })
-                Text($r('app.string.igd_auth')).fontSize(16).fontColor(ANDROID_TEXT)
-                Button($r('app.string.igd_http')).attributeModifier(settingsAction).enabled(!this.busy).onClick(() => this.review('HTTP'))
-                Button($r('app.string.igd_rtsp')).attributeModifier(settingsAction).enabled(!this.busy).onClick(() => this.review('RTSP'))
-              }
+    Column() {
+      SettingsToolbar({ title: $r('app.string.igd_title') })
+      Scroll() {
+        Column({ space: 12 }) {
+          SettingsWarning($r('app.string.igd_risk'))
+          Text($r('app.string.igd_lifetime')).fontSize(15).fontColor(HM_TEXT)
+          Divider().color(HM_DIVIDER)
+          if (!this.provisioned) {
+            Text($r('app.string.igd_unprovisioned')).fontSize(16).fontColor(HM_TEXT).fontWeight(FontWeight.Medium)
+          } else {
+            Row() {
+              Text($r('app.string.igd_enable')).fontSize(16).fontColor(HM_TEXT).layoutWeight(1)
+              Toggle({ type: ToggleType.Switch, isOn: this.optedIn }).selectedColor(HM_BRAND).enabled(!this.busy)
+                .onChange((on: boolean) => { if (!this.busy) this.enable(on); })
+            }.width('100%')
+            if (this.optedIn) {
+              SettingsWarning($r('app.string.igd_pair'))
+              Text(this.challenge).fontSize(18).fontColor(HM_TEXT).copyOption(CopyOptions.LocalDevice)
+              TextInput({ text: this.url, placeholder: $r('app.string.igd_url') }).attributeModifier(settingsField).enabled(!this.busy)
+                .enableAutoFill(false).onChange((v: string) => { this.url = v; })
+              Text($r('app.string.igd_auth')).fontSize(16).fontColor(HM_TEXT)
+              Button($r('app.string.igd_http')).attributeModifier(settingsAction).enabled(!this.busy).onClick(() => this.review('HTTP'))
+              Button($r('app.string.igd_rtsp')).attributeModifier(settingsAction).enabled(!this.busy).onClick(() => this.review('RTSP'))
             }
-            Text(this.status).fontSize(16).fontColor(ANDROID_TEXT)
-          }.width('100%').padding(16).alignItems(HorizontalAlign.Start)
-        }.width('100%').layoutWeight(1).align(Alignment.TopStart)
-      }.width('100%').height('100%').backgroundColor(ANDROID_BG)
-    }
+          }
+          Text(this.status).fontSize(16).fontColor(HM_TEXT)
+        }.width('100%').padding(16).alignItems(HorizontalAlign.Start)
+      }.width('100%').layoutWeight(1).align(Alignment.TopStart)
+    }.width('100%').height('100%').backgroundColor(HM_BG)
   }
 }

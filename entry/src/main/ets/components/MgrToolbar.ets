@@ -1,5 +1,6 @@
-import { ANDROID_ACCENT, ANDROID_BAR, ANDROID_TEXT, ANDROID_TOOLBAR_HEIGHT } from './AndroidTheme';
+import { HM_BG, HM_BRAND, HM_BRAND_TINT, HM_FILL, HM_ICON_BUTTON, HM_TEXT, HM_TITLE_BAR_HEIGHT } from './HarmonyTheme';
 
+// HarmonyOS title bar icon: a 40vp circle with a light fill behind a 20vp symbol.
 @Component
 export struct MgrIcon {
   @Prop icon: Resource = $r('sys.symbol.arrow_left');
@@ -8,9 +9,9 @@ export struct MgrIcon {
   action: () => void = () => {};
   build() {
     Button({ type: ButtonType.Circle }) {
-      SymbolGlyph(this.icon).fontSize(24).fontColor([ANDROID_TEXT])
-    }.width(48).height(48).backgroundColor(Color.Transparent).enabled(this.enabledAction)
-    .accessibilityText(this.label).onClick(this.action)
+      SymbolGlyph(this.icon).fontSize(20).fontColor([HM_TEXT])
+    }.width(HM_ICON_BUTTON).height(HM_ICON_BUTTON).backgroundColor(HM_FILL).enabled(this.enabledAction)
+    .opacity(this.enabledAction ? 1 : 0.4).accessibilityText(this.label).onClick(this.action)
   }
 }
 
@@ -21,9 +22,9 @@ export struct MgrMore {
   @BuilderParam items: () => void;
   build() {
     Button({ type: ButtonType.Circle }) {
-      Text('⋮').fontSize(24).fontWeight(FontWeight.Bold).fontColor(ANDROID_TEXT)
-    }.width(48).height(48).backgroundColor(Color.Transparent).enabled(this.enabledAction)
-      .accessibilityText($r('app.string.mgr_ui_options')).bindMenu(this.items)
+      SymbolGlyph($r('sys.symbol.dot_grid_2x2')).fontSize(20).fontColor([HM_TEXT])
+    }.width(HM_ICON_BUTTON).height(HM_ICON_BUTTON).backgroundColor(HM_FILL).enabled(this.enabledAction)
+      .opacity(this.enabledAction ? 1 : 0.4).accessibilityText($r('app.string.mgr_ui_options')).bindMenu(this.items)
   }
 }
 
@@ -33,9 +34,9 @@ export struct MgrAction {
   @Prop enabledAction: boolean = true;
   action: () => void = () => {};
   build() {
-    Button(this.label, { type: ButtonType.Normal }).constraintSize({ minHeight: 44 })
-      .fontSize(14).fontColor(ANDROID_ACCENT).backgroundColor(Color.Transparent)
-      .enabled(this.enabledAction).onClick(this.action)
+    Button(this.label, { type: ButtonType.Capsule }).constraintSize({ minHeight: HM_ICON_BUTTON })
+      .fontSize(14).fontWeight(FontWeight.Medium).fontColor(HM_BRAND).backgroundColor(HM_FILL)
+      .padding({ left: 12, right: 12 }).enabled(this.enabledAction).onClick(this.action)
   }
 }
 
@@ -45,12 +46,12 @@ export struct MgrToolbar {
   @BuilderParam actions: () => void = this.noActions;
   @Builder noActions() {}
   build() {
-    Row({ space: 4 }) {
+    Row({ space: 8 }) {
       MgrIcon({ label: $r('app.string.mgr_ui_back'), action: () => this.getUIContext().getRouter().back() })
-      Text(this.title).layoutWeight(1).fontColor(ANDROID_TEXT).fontSize(20).fontWeight(FontWeight.Medium)
-        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+      Text(this.title).layoutWeight(1).fontColor(HM_TEXT).fontSize(20).fontWeight(FontWeight.Bold)
+        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).margin({ left: 4 })
       this.actions()
-    }.width('100%').height(ANDROID_TOOLBAR_HEIGHT).padding({ left: 4, right: 4 }).backgroundColor(ANDROID_BAR)
+    }.width('100%').height(HM_TITLE_BAR_HEIGHT).padding({ left: 16, right: 16 }).backgroundColor(HM_BG)
   }
 }
 
@@ -60,9 +61,9 @@ export struct MgrScanProgress {
   @State moving: boolean = false;
   build() {
     Stack() {
-      Row().width('33%').height(3).backgroundColor(ANDROID_ACCENT)
+      Row().width('33%').height(3).borderRadius(1.5).backgroundColor(HM_BRAND)
         .position({ x: this.moving ? '100%' : '-33%', y: 0 })
-    }.width('100%').height(3).clip(true).backgroundColor('#55452F')
+    }.width('100%').height(3).clip(true).backgroundColor(HM_BRAND_TINT)
       .accessibilityText($r('app.string.scan_scanning'))
       .onAppear(() => {
         this.getUIContext().animateTo({ duration: 1100, curve: Curve.Linear, iterations: -1 }, () => { this.moving = true; });

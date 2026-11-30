@@ -10,7 +10,7 @@ import { mjpegBoundary, MjpegFrames } from '../util/MjpegFrames';
 
 import { media } from '@kit.MediaKit';
 import { ViewerVoice } from '../util/ViewerVoice';
-import { ANDROID_BG, ANDROID_BAR, ANDROID_TEXT, ANDROID_SECONDARY, ANDROID_DIVIDER, ANDROID_ACCENT, ANDROID_TOOLBAR_HEIGHT } from '../components/AndroidTheme';
+import { HM_BRAND, HM_FILL, HM_ICON_BUTTON, HM_MASK, HM_MEDIA_BG, HM_MEDIA_BRAND, HM_MEDIA_CONTROL, HM_MEDIA_SECONDARY, HM_MEDIA_TEXT, HM_POPUP, HM_TEXT, HM_TEXT_SECONDARY, HM_TEXT_TERTIARY, HM_TITLE_BAR_HEIGHT, hmInput, hmPrimaryButton, hmSecondaryButton } from '../components/HarmonyTheme';
 import { ViewerPipSession, ViewerPipSurface, ViewerPipPhase, ViewerPipEnd, viewerPipEligible } from '../util/ViewerPipSession';
 import { LiveFlvLoader } from '../util/LiveFlvLoader';
 
@@ -693,133 +693,166 @@ struct Player {
       if (this.frame) { Image(this.frame).objectFit(ImageFit.Contain).width('100%').height('100%') }
       Column() {
         if (this.controlsVisible) { this.viewerToolbar() }
-        Column({ space: 12 }) {
-          if (this.active && !this.rendered && !this.frame) { LoadingProgress().width(36).height(36).color(ANDROID_ACCENT) }
+        Column({ space: 16 }) {
+          if (this.active && !this.rendered && !this.frame) { LoadingProgress().width(40).height(40).color(HM_MEDIA_TEXT) }
           if (!this.active && this.panel === 'none') {
-            Text(this.status).fontColor(ANDROID_TEXT).textAlign(TextAlign.Center)
+            Stack() {
+              SymbolGlyph($r('sys.symbol.play_video')).fontSize(28).fontColor([HM_MEDIA_SECONDARY]).accessibilityLevel('no')
+            }.width(64).height(64).borderRadius(32).backgroundColor(HM_MEDIA_CONTROL)
+            Text(this.status).fontSize(16).fontColor(HM_MEDIA_TEXT).textAlign(TextAlign.Center)
             if (!this.waiting) {
               Button(this.endpointLabel ? (this.failed ? $r('app.string.viewer_retry') : $r('app.string.viewer_play')) :
-                $r('app.string.view_ui_connection')).backgroundColor(ANDROID_ACCENT).fontColor(ANDROID_BAR)
+                $r('app.string.view_ui_connection'), { type: ButtonType.Capsule }).height(40).padding({ left: 24, right: 24 })
+                .fontSize(16).fontWeight(FontWeight.Medium).fontColor(HM_MEDIA_TEXT).backgroundColor(HM_MEDIA_BRAND)
                 .onClick(() => this.connectFromControls())
               if (this.endpointLabel) {
                 this.action($r('app.string.view_ui_connection'), () => this.showPanel('settings'))
               }
             }
           }
-        }.width('100%').layoutWeight(1).justifyContent(FlexAlign.Center).padding(12).onClick(() => this.tapVideo())
+        }.width('100%').layoutWeight(1).justifyContent(FlexAlign.Center).padding(16).onClick(() => this.tapVideo())
         if (this.controlsVisible && (this.active || this.waiting || this.selectedHttp)) { this.mediaControls() }
       }.width('100%').height('100%')
       if (this.panel !== 'none') {
         Stack({ alignContent: this.panel === 'menu' ? Alignment.TopEnd : Alignment.Center }) {
-          Column().width('100%').height('100%').backgroundColor('#99000000').onClick(() => { this.panel = 'none'; })
+          Column().width('100%').height('100%').backgroundColor(HM_MASK).onClick(() => { this.panel = 'none'; })
           if (this.panel === 'menu') { this.moreMenu() }
           else if (this.panel === 'settings') { this.settings() }
           else {
             Column({ space: 12 }) {
-              Text($r('app.string.view_ui_info')).fontSize(18).fontColor(ANDROID_TEXT)
-              if (this.endpointLabel) { Text(this.endpointLabel).fontColor(ANDROID_SECONDARY) }
-              Text(this.status).fontColor(ANDROID_TEXT)
-              this.action($r('app.string.view_ui_close'), () => { this.panel = 'none'; })
-            }.padding(20).width('90%').backgroundColor(ANDROID_BG).borderRadius(8)
+              Text($r('app.string.view_ui_info')).fontSize(20).fontWeight(FontWeight.Bold).fontColor(HM_TEXT)
+              if (this.endpointLabel) { Text(this.endpointLabel).fontSize(14).fontColor(HM_TEXT_SECONDARY).wordBreak(WordBreak.BREAK_ALL) }
+              Text(this.status).fontSize(16).fontColor(HM_TEXT)
+              Button($r('app.string.view_ui_close')).attributeModifier(hmSecondaryButton).width('100%')
+                .onClick(() => { this.panel = 'none'; })
+            }.padding(24).width('90%').constraintSize({ maxWidth: 400 }).alignItems(HorizontalAlign.Start)
+              .backgroundColor(HM_POPUP).borderRadius(32).shadow(ShadowStyle.OUTER_DEFAULT_MD)
           }
         }.width('100%').height('100%')
       }
-    }.width('100%').height('100%').backgroundColor('#000000')
+    }.width('100%').height('100%').backgroundColor(HM_MEDIA_BG)
+  }
+
+  // A light-on-dark capsule for controls drawn over the video.
+  @Builder
+  action(label: ResourceStr, click: () => void) {
+    Button(label, { type: ButtonType.Capsule }).height(36).padding({ left: 14, right: 14 }).fontSize(14)
+      .fontWeight(FontWeight.Medium).fontColor(HM_MEDIA_TEXT).backgroundColor(HM_MEDIA_CONTROL).onClick(click)
   }
 
   @Builder
-  action(label: ResourceStr, click: () => void) {
-    Button(label).height(44).fontSize(14).fontColor(ANDROID_TEXT).backgroundColor(Color.Transparent).onClick(click)
+  menuItem(label: ResourceStr, click: () => void) {
+    Button({ type: ButtonType.Normal }) {
+      Text(label).fontSize(16).fontColor(HM_TEXT).width('100%').padding({ left: 12, right: 12 })
+    }.width('100%').height(48).padding(0).backgroundColor(Color.Transparent).borderRadius(12).onClick(click)
   }
 
   @Builder
   viewerToolbar() {
-    Row() {
-      Button('‹').width(48).height(48).fontSize(30).fontColor(ANDROID_TEXT).backgroundColor(Color.Transparent)
+    Row({ space: 12 }) {
+      Button({ type: ButtonType.Circle }) {
+        SymbolGlyph($r('sys.symbol.arrow_left')).fontSize(20).fontColor([HM_MEDIA_TEXT]).accessibilityLevel('no')
+      }.width(HM_ICON_BUTTON).height(HM_ICON_BUTTON).backgroundColor(HM_MEDIA_CONTROL)
         .accessibilityText(getContext(this).resourceManager.getStringSync($r('app.string.view_ui_back').id)).onClick(() => this.toolbarBack())
-      Column() {
-        Text($r('app.string.viewer_title')).fontColor(ANDROID_TEXT).fontWeight(FontWeight.Medium).fontSize(18)
-        if (this.endpointLabel) { Text(this.endpointLabel).fontColor(ANDROID_SECONDARY).fontSize(12).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }) }
+      Column({ space: 2 }) {
+        Text($r('app.string.viewer_title')).fontColor(HM_MEDIA_TEXT).fontWeight(FontWeight.Bold).fontSize(20)
+        if (this.endpointLabel) { Text(this.endpointLabel).fontColor(HM_MEDIA_SECONDARY).fontSize(12).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }) }
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       if (this.selectedHttp && !this.draft) { this.action($r('app.string.viewer_archives'), () => this.openArchives()) }
-      Button('⋮').width(48).height(48).fontColor(ANDROID_TEXT).fontSize(24).backgroundColor(Color.Transparent)
+      Button({ type: ButtonType.Circle }) {
+        SymbolGlyph($r('sys.symbol.dot_grid_2x2')).fontSize(20).fontColor([HM_MEDIA_TEXT]).accessibilityLevel('no')
+      }.width(HM_ICON_BUTTON).height(HM_ICON_BUTTON).backgroundColor(HM_MEDIA_CONTROL)
         .accessibilityText(getContext(this).resourceManager.getStringSync($r('app.string.view_ui_more').id)).onClick(() => this.showPanel('menu'))
-    }.height(ANDROID_TOOLBAR_HEIGHT).width('100%').backgroundColor(ANDROID_BAR)
+    }.height(HM_TITLE_BAR_HEIGHT).width('100%').padding({ left: 16, right: 16 })
+      .linearGradient({ angle: 180, colors: [['#99000000', 0], ['#00000000', 1]] })
   }
 
   @Builder
   moreMenu() {
     Scroll() {
       Column() {
-        this.action($r('app.string.view_ui_connection'), () => this.showPanel('settings'))
-        this.action($r('app.string.view_ui_info'), () => this.showPanel('info'))
+        this.menuItem($r('app.string.view_ui_connection'), () => this.showPanel('settings'))
+        this.menuItem($r('app.string.view_ui_info'), () => this.showPanel('info'))
         if (this.pipPhase === 'starting' || this.pipPhase === 'active' || this.pipPhase === 'stopFailed') {
-          this.action($r('app.string.pip_exit'), () => { this.pip?.stop(); })
+          this.menuItem($r('app.string.pip_exit'), () => { this.pip?.stop(); })
         } else if (this.canOfferPip()) {
-          this.action($r('app.string.pip_enter'), () => this.startPip())
+          this.menuItem($r('app.string.pip_enter'), () => this.startPip())
         }
-        if (this.pipPhase === 'stopFailed') { Text($r('app.string.pip_stop_failed')).fontColor(ANDROID_SECONDARY) }
-        else if (this.pipPhase === 'active') { Text($r('app.string.pip_external')).fontColor(ANDROID_SECONDARY) }
-        else if (this.pipPhase !== 'idle') { Text($r('app.string.pip_transition')).fontColor(ANDROID_SECONDARY) }
-        else if (this.pipEnd === 'unavailable' || this.pipEnd === 'error') { Text($r('app.string.pip_unavailable')).fontColor(ANDROID_SECONDARY) }
-        else if (this.pipEnd === 'surfaceLost') { Text($r('app.string.pip_surface_lost')).fontColor(ANDROID_SECONDARY) }
-        else if (this.pipEnd === 'interrupted') { Text($r('app.string.pip_interrupted')).fontColor(ANDROID_SECONDARY) }
-      }.width('100%').padding(8).alignItems(HorizontalAlign.Start)
-    }.width(240).constraintSize({ maxHeight: '90%' }).backgroundColor(ANDROID_BG).borderRadius(6).margin(8)
+        if (this.pipPhase === 'stopFailed') { this.menuNote($r('app.string.pip_stop_failed')) }
+        else if (this.pipPhase === 'active') { this.menuNote($r('app.string.pip_external')) }
+        else if (this.pipPhase !== 'idle') { this.menuNote($r('app.string.pip_transition')) }
+        else if (this.pipEnd === 'unavailable' || this.pipEnd === 'error') { this.menuNote($r('app.string.pip_unavailable')) }
+        else if (this.pipEnd === 'surfaceLost') { this.menuNote($r('app.string.pip_surface_lost')) }
+        else if (this.pipEnd === 'interrupted') { this.menuNote($r('app.string.pip_interrupted')) }
+      }.width('100%').padding(4).alignItems(HorizontalAlign.Start)
+    }.width(240).constraintSize({ maxWidth: '86%', maxHeight: '90%' }).backgroundColor(HM_POPUP).borderRadius(20)
+      .shadow(ShadowStyle.OUTER_DEFAULT_MD).margin({ top: 56, right: 16 }).scrollBar(BarState.Off)
+  }
+
+  @Builder
+  menuNote(text: Resource) {
+    Text(text).fontSize(12).fontColor(HM_TEXT_SECONDARY).padding({ left: 12, right: 12, top: 4, bottom: 8 })
   }
 
   @Builder
   settings() {
     Scroll() {
-      Column({ space: 8 }) {
-        Row() {
-          Text($r('app.string.view_ui_connection')).layoutWeight(1).fontSize(18).fontColor(ANDROID_TEXT)
-          this.action($r('app.string.view_ui_close'), () => { this.panel = 'none'; })
+      Column({ space: 12 }) {
+        Row({ space: 8 }) {
+          Text($r('app.string.view_ui_connection')).layoutWeight(1).fontSize(20).fontWeight(FontWeight.Bold).fontColor(HM_TEXT)
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.xmark')).fontSize(18).fontColor([HM_TEXT]).accessibilityLevel('no')
+          }.width(HM_ICON_BUTTON).height(HM_ICON_BUTTON).backgroundColor(HM_FILL)
+            .accessibilityText($r('app.string.view_ui_close')).onClick(() => { this.panel = 'none'; })
         }.width('100%')
-        if (this.endpointLabel) { Text(this.endpointLabel).fontSize(13).fontColor(ANDROID_SECONDARY) }
-        TextInput({ text: this.draft, placeholder: $r('app.string.viewer_address') })
+        if (this.endpointLabel) { Text(this.endpointLabel).fontSize(14).fontColor(HM_TEXT_SECONDARY).width('100%').wordBreak(WordBreak.BREAK_ALL) }
+        TextInput({ text: this.draft, placeholder: $r('app.string.viewer_address') }).attributeModifier(hmInput)
           .type(InputType.Password).showPasswordIcon(false).copyOption(CopyOptions.None).enableAutoFill(false).maxLength(4096).width('100%')
           .onChange((value: string) => this.editAddress(value))
         Row({ space: 8 }) {
-          TextInput({ text: this.user, placeholder: $r('app.string.viewer_user') }).layoutWeight(1)
+          TextInput({ text: this.user, placeholder: $r('app.string.viewer_user') }).attributeModifier(hmInput).layoutWeight(1)
             .onChange((v: string) => { this.select(); this.user = v; })
-          TextInput({ text: this.password, placeholder: $r('app.string.viewer_password') }).layoutWeight(1)
+          TextInput({ text: this.password, placeholder: $r('app.string.viewer_password') }).attributeModifier(hmInput).layoutWeight(1)
             .type(InputType.Password).showPasswordIcon(false).copyOption(CopyOptions.None).enableAutoFill(false)
             .onChange((v: string) => { this.select(); this.password = v; })
         }.width('100%')
         if (this.digest || /^rtsp:\/\//i.test(this.draft || this.address)) {
           Button(this.digest ? $r('app.string.viewer_rtsp_digest_mode') : $r('app.string.viewer_rtsp_basic_mode'))
+            .attributeModifier(hmSecondaryButton).width('100%')
             .onClick(() => { this.select(); this.digest = !this.digest; })
         }
         if (/^rtsp:\/\//i.test(this.draft || this.address)) {
           Button(this.udp ? $r('app.string.viewer_udp_only') : $r('app.string.viewer_tcp_transport'))
+            .attributeModifier(hmSecondaryButton).width('100%')
             .onClick(() => { this.stop(); this.udp = !this.udp; })
-          Text($r('app.string.viewer_udp_hint')).fontSize(12).fontColor(ANDROID_SECONDARY).width('100%')
+          Text($r('app.string.viewer_udp_hint')).fontSize(12).fontColor(HM_TEXT_TERTIARY).width('100%')
         }
         Row({ space: 8 }) {
-          Toggle({ type: ToggleType.Switch, isOn: this.autoReconnect }).onChange((enabled: boolean) => {
-            this.autoReconnect = enabled;
-            this.reconnect.setEnabled(enabled);
-            if (!enabled && this.waiting) this.stop();
-          })
-          Text($r('app.string.viewer_retry_option')).fontSize(13).fontColor(ANDROID_TEXT)
-        }
-        Text(this.status).fontSize(13).fontColor(ANDROID_TEXT)
+          Text($r('app.string.viewer_retry_option')).fontSize(16).fontWeight(FontWeight.Medium).fontColor(HM_TEXT).layoutWeight(1)
+          Toggle({ type: ToggleType.Switch, isOn: this.autoReconnect }).selectedColor(HM_BRAND)
+            .accessibilityText($r('app.string.viewer_retry_option')).onChange((enabled: boolean) => {
+              this.autoReconnect = enabled;
+              this.reconnect.setEnabled(enabled);
+              if (!enabled && this.waiting) this.stop();
+            })
+        }.width('100%').constraintSize({ minHeight: 48 })
+        Text(this.status).fontSize(14).fontColor(HM_TEXT_SECONDARY).width('100%')
         Button(this.failed ? $r('app.string.viewer_retry') : $r('app.string.viewer_play'))
-          .enabled(!!this.draft.trim() || !!this.address).backgroundColor(ANDROID_ACCENT).fontColor(ANDROID_BAR)
+          .attributeModifier(hmPrimaryButton).width('100%')
+          .enabled(!!this.draft.trim() || !!this.address)
           .onClick(() => this.play())
-        Text($r('app.string.viewer_help')).fontSize(12).fontColor(ANDROID_SECONDARY)
-      }.width('100%').padding(16)
-    }.width('94%').constraintSize({ maxHeight: '94%' }).backgroundColor(ANDROID_BG).borderRadius(8)
+        Text($r('app.string.viewer_help')).fontSize(12).fontColor(HM_TEXT_TERTIARY).width('100%')
+      }.width('100%').padding(24)
+    }.width('94%').constraintSize({ maxWidth: 480, maxHeight: '94%' }).backgroundColor(HM_POPUP).borderRadius(32)
+      .shadow(ShadowStyle.OUTER_DEFAULT_MD).scrollBar(BarState.Off)
   }
 
   @Builder
   mediaControls() {
-    Column({ space: 2 }) {
-      if (this.active) { Text(this.status).fontSize(12).fontColor(ANDROID_SECONDARY).width('100%') }
-      Divider().color(ANDROID_DIVIDER)
+    Column({ space: 8 }) {
+      if (this.active) { Text(this.status).fontSize(12).fontColor(HM_MEDIA_SECONDARY).width('100%') }
       if (this.active || this.waiting || this.fullscreen) {
-        Row({ space: 2 }) {
+        Row({ space: 8 }) {
           if (this.active || this.waiting) { this.action($r('app.string.viewer_stop'), () => { this.setFullscreen(false); this.stop(); }) }
           if (this.active && this.audioState >= 0 && !(this.rtsp && this.udp)) {
             this.action(this.audioState === 0 ? $r('app.string.viewer_unmute') : $r('app.string.viewer_mute'), () => this.toggleAudio())
@@ -831,18 +864,21 @@ struct Player {
         }.width('100%')
       }
       if (this.selectedHttp && !this.draft && this.pipPhase === 'idle' && !this.fullscreen) {
-        Row({ space: 6 }) {
+        Row({ space: 8 }) {
           if (this.voicePhase === 'idle' || this.voicePhase === 'done') {
             this.action(this.adts ? $r('app.string.viewer_adts') : $r('app.string.viewer_m4a'), () => { this.adts = !this.adts; })
             this.action($r('app.string.viewer_record_voice'), () => this.beginVoice())
           } else {
-            Button($r('app.string.viewer_send_voice')).fontSize(14).enabled(this.voicePhase === 'recording' || this.voicePhase === 'ready')
+            Button($r('app.string.viewer_send_voice'), { type: ButtonType.Capsule }).height(36).padding({ left: 14, right: 14 })
+              .fontSize(14).fontWeight(FontWeight.Medium).fontColor(HM_MEDIA_TEXT).backgroundColor(HM_MEDIA_BRAND)
+              .enabled(this.voicePhase === 'recording' || this.voicePhase === 'ready')
               .onClick(() => { if (this.voice) this.voice.send(); })
             this.action($r('app.string.viewer_cancel'), () => this.cancelVoice())
           }
-        }
-        if (this.voiceMessage) { Text(this.voiceMessage).fontSize(12).fontColor(ANDROID_TEXT) }
+        }.width('100%')
+        if (this.voiceMessage) { Text(this.voiceMessage).fontSize(12).fontColor(HM_MEDIA_TEXT).width('100%') }
       }
-    }.width('100%').padding({ left: 10, right: 10, top: 6, bottom: 6 }).backgroundColor('#D9212121')
+    }.width('100%').padding({ left: 16, right: 16, top: 24, bottom: 16 })
+      .linearGradient({ angle: 0, colors: [['#B3000000', 0], ['#00000000', 1]] })
   }
 }

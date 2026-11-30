@@ -1,5 +1,5 @@
-import { AndroidPreferenceValue } from './AndroidPreferenceValue';
-import { ANDROID_TEXT, ANDROID_SECONDARY } from './AndroidTheme';
+import { HmListRow } from './HmListRow';
+import { HM_DIVIDER, HM_DANGER, HM_ROW_MIN_HEIGHT, HM_TEXT, hmInput } from './HarmonyTheme';
 import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import { fileIo, picker } from '@kit.CoreFileKit';
@@ -97,22 +97,24 @@ export struct OsdFontSettings {
 
   build() {
     Column() {
-      Column({ space: 4 }) {
-        Text($r('app.string.osdf_size')).fontSize(16).fontColor(ANDROID_TEXT)
-        TextInput({ text: `${this.font.fontSize}` }).type(InputType.Number).maxLength(3)
-          .fontColor(ANDROID_TEXT).backgroundColor('#424242').width('100%').onChange((value: string) => {
+      Row({ space: 8 }) {
+        Text($r('app.string.osdf_size')).fontSize(16).fontWeight(FontWeight.Medium).fontColor(HM_TEXT).layoutWeight(1)
+        TextInput({ text: `${this.font.fontSize}` }).type(InputType.Number).maxLength(3).width('40%')
+          .attributeModifier(hmInput).textAlign(TextAlign.End).accessibilityText($r('app.string.osdf_size'))
+          .onChange((value: string) => {
             if (/^\d{0,3}$/.test(value)) {
               this.onChange({ fontSize: Math.min(128, Number(value)),
                 fontFamily: this.font.fontFamily, fontPath: this.font.fontPath });
             }
           })
-      }.alignItems(HorizontalAlign.Start).width('100%').padding({ top: 8, bottom: 8, left: 16, right: 16 })
-      AndroidPreferenceValue({ title: $r('app.string.osdf_family'), available: !this.picking,
+      }.width('100%').constraintSize({ minHeight: HM_ROW_MIN_HEIGHT }).padding({ top: 8, bottom: 8 })
+      Divider().color(HM_DIVIDER).strokeWidth(0.5)
+      HmListRow({ title: $r('app.string.osdf_family'), available: !this.picking,
         summary: this.font.fontPath ? $r('app.string.osdf_local') : (this.font.fontFamily || $r('app.string.osdf_default')) })
         .enabled(!this.picking).bindMenu(this.familyMenu())
-      AndroidPreferenceValue({ title: $r('app.string.osdf_pick'), available: !this.picking })
+      HmListRow({ title: $r('app.string.osdf_pick'), available: !this.picking })
         .enabled(!this.picking).onClick(() => this.pickFont())
-      if (this.errorText) { Text(this.errorText).fontSize(14).fontColor(ANDROID_SECONDARY).padding(8) }
+      if (this.errorText) { Text(this.errorText).fontSize(14).fontColor(HM_DANGER).padding({ top: 8, bottom: 8 }) }
     }.alignItems(HorizontalAlign.Start).width('100%')
   }
 }

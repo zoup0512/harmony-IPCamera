@@ -22,7 +22,10 @@ import { defaultOsdFont, OsdFontOptions, osdChargeSource, osdRestartRequired } f
 import { RecordingOwnership, RecordingControls, RecordingSettings } from '../util/RecordingOptions';
 import { RecordingDownloads } from '../util/RecordingDownloads';
 import { deliveryMotionSnapshotPath, onDeliveryCompleted } from '../util/DeliveryService';
-import { ANDROID_BAR, ANDROID_DIVIDER, ANDROID_TOOLBAR_HEIGHT } from '../components/AndroidTheme';
+import { HM_BG, HM_BRAND, HM_BRAND_TINT, HM_CARD, HM_DIVIDER, HM_FILL, HM_ICON_BUTTON, HM_MASK, HM_ON_BRAND,
+  HM_POPUP, HM_ROW_MIN_HEIGHT, HM_SUCCESS, HM_TEXT, HM_TEXT_SECONDARY, HM_TEXT_TERTIARY, HM_TITLE_BAR_HEIGHT,
+  HM_WARNING, HM_WARNING_TINT, HmFootnote, HmGroupTitle, hmCard, hmDangerButton, hmInput, hmPrimaryButton,
+  hmSecondaryButton, hmSelect } from '../components/HarmonyTheme';
 import { OsdFontSettings } from '../components/OsdFontSettings';
 import { MicProfilePicker } from '../components/MicProfilePicker';
 import { CameraProfilePicker } from '../components/CameraProfilePicker';
@@ -31,10 +34,15 @@ import { MotionRecordingGate } from '../util/MotionRecordingGate';
 import { canPublish } from '../util/RtmpProfiles';
 import { RtmpPhase, RtmpRetryController } from '../util/RtmpRetryController';
 
+// Preview chrome sits on the camera image, so it keeps a light-on-dark palette in both color modes.
 const INK = '#FFFFFF';
 const MUTED = '#B3FFFFFF';
-const ACCENT = '#EF9513';
-const PAPER = '#303030';
+const SCRIM = '#99000000';
+const CONTROL = '#33FFFFFF';
+const LIVE = '#E84026';
+const ONLINE = '#5BC85B';
+const ARMED = '#FFB020';
+const BRAND = '#317AF7';
 const TAG: string = 'IPCameraIndex';
 const DOMAIN: number = 0xC010;
 const BUNDLE_NAME: string = 'com.shenyaocn.harmony.ipcamera';
@@ -68,6 +76,7 @@ class PageRecordingControls implements RecordingControls {
 
 type ServicePanel = 'preview' | 'settings' | 'capture' | 'addresses' | 'share' | 'publish' | 'diagnostics';
 type PreferenceGroup = 'root' | 'camera' | 'encoder' | 'audio' | 'overlay' | 'record' | 'storage' | 'network' | 'startup';
+type ActionKind = 'normal' | 'emphasis' | 'danger';
 
 const NO_VIEWERS: ViewerCounts = { rtsp: 0, mjpeg: 0, flv: 0, opus: 0 };
 
@@ -1758,518 +1767,713 @@ RTSP: ${counts.rtsp}`,
     }
   }
 
+  // ---------- Panel building blocks (HarmonyOS grouped-list style) ----------
+
   @Builder
-  heading(title: ResourceStr, hint: () => ResourceStr) {
-    Column({ space: 3 }) {
-      Text(title).fontSize(18).fontColor(INK).fontWeight(FontWeight.Bold)
-      if (hint() !== '') { Text(hint()).fontSize(13).fontColor(MUTED) }
-    }.alignItems(HorizontalAlign.Start).width('100%')
+  rowDivider() {
+    Divider().color(HM_DIVIDER).strokeWidth(0.5)
   }
 
   @Builder
-  action(label: () => ResourceStr, enabled: () => boolean, run: () => void) {
-    Button(label()).fontSize(14).fontColor(INK).backgroundColor('#494949')
-      .margin({ right: 6, top: 4 }).enabled(enabled()).onClick(run)
+  action(label: () => ResourceStr, enabled: () => boolean, run: () => void, kind: () => ActionKind = () => 'normal') {
+    Button(label()).attributeModifier(this.buttonStyle(kind())).width('100%').enabled(enabled()).onClick(run)
   }
 
   @Builder
-  choice(label: Resource, choices: ResourceStr[], idx: () => number, change: (index: number) => void) {
-    Row({ space: 8 }) {
-      Text(label).fontSize(15).fontColor(INK).layoutWeight(1)
-      Select(toSelectOptions(choices)).constraintSize({ maxWidth: '58%' }).accessibilityText(label).selected(idx()).value(choices[idx()]).onSelect(change)
+  choice(label: Resource, choices: ResourceStr[], idx: () => number, change: (index: number) => void,
+    divider: boolean = true) {
+    Column() {
+      Row({ space: 8 }) {
+        Text(label).fontSize(16).fontWeight(FontWeight.Medium).fontColor(HM_TEXT).layoutWeight(1)
+        Select(toSelectOptions(choices)).attributeModifier(hmSelect).constraintSize({ maxWidth: '58%' })
+          .accessibilityText(label).selected(idx()).value(choices[idx()]).onSelect(change)
+      }.width('100%').constraintSize({ minHeight: HM_ROW_MIN_HEIGHT })
+      if (divider) { this.rowDivider() }
     }.width('100%')
   }
 
   @Builder
-  toggle(label: Resource, value: () => boolean, change: (on: boolean) => void) {
-    Row({ space: 8 }) {
-      Text(label).fontSize(15).fontColor(INK).layoutWeight(1)
-      Toggle({ type: ToggleType.Switch, isOn: value() }).selectedColor(ACCENT).accessibilityText(label).onChange(change)
+  toggle(label: Resource, value: () => boolean, change: (on: boolean) => void, divider: boolean = true) {
+    Column() {
+      Row({ space: 8 }) {
+        Text(label).fontSize(16).fontWeight(FontWeight.Medium).fontColor(HM_TEXT).layoutWeight(1)
+        Toggle({ type: ToggleType.Switch, isOn: value() }).selectedColor(HM_BRAND).accessibilityText(label).onChange(change)
+      }.width('100%').constraintSize({ minHeight: HM_ROW_MIN_HEIGHT }).padding({ top: 4, bottom: 4 })
+      if (divider) { this.rowDivider() }
     }.width('100%')
   }
 
   @Builder
-  field(label: Resource, value: () => string, kind: InputType, change: (v: string) => void) {
-    Row({ space: 8 }) {
-      Text(label).fontSize(14).fontColor(INK).width('40%')
-      TextInput({ text: value() }).layoutWeight(1).fontSize(14).type(kind).accessibilityText(label).enableAutoFill(false).onChange(change)
+  field(label: Resource, value: () => string, kind: InputType, change: (v: string) => void, divider: boolean = true) {
+    Column() {
+      Row({ space: 12 }) {
+        Text(label).fontSize(16).fontWeight(FontWeight.Medium).fontColor(HM_TEXT).layoutWeight(1)
+        TextInput({ text: value() }).width('46%').attributeModifier(hmInput).textAlign(TextAlign.End).type(kind)
+          .accessibilityText(label).enableAutoFill(false).onChange(change)
+      }.width('100%').constraintSize({ minHeight: HM_ROW_MIN_HEIGHT }).padding({ top: 8, bottom: 8 })
+      if (divider) { this.rowDivider() }
     }.width('100%')
+  }
+
+  // A capture control in the style of a HarmonyOS control-center tile.
+  @Builder
+  tile(icon: Resource, title: Resource, state: () => ResourceStr, spoken: () => Resource, on: () => boolean,
+    enabled: () => boolean, run: () => void) {
+    Button({ type: ButtonType.Normal }) {
+      Column({ space: 8 }) {
+        Stack() {
+          SymbolGlyph(icon).fontSize(22).fontColor([on() ? HM_ON_BRAND : HM_BRAND]).accessibilityLevel('no')
+        }.width(40).height(40).borderRadius(20).backgroundColor(on() ? HM_BRAND : HM_BRAND_TINT)
+        Text(title).fontSize(16).fontWeight(FontWeight.Medium).fontColor(HM_TEXT).maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(state()).fontSize(12).fontColor(on() ? HM_BRAND : HM_TEXT_SECONDARY).maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }.width('100%').alignItems(HorizontalAlign.Start).padding(16)
+    }.width('48%').height('auto').margin({ bottom: 12 }).padding(0).borderRadius(20).backgroundColor(HM_CARD)
+      .enabled(enabled()).accessibilityText(spoken()).onClick(run)
   }
 
   @Builder
   capturePanel() {
-    Column({ space: 8 }) {
-      this.heading($r('app.string.srv_capture'), () => $r('app.string.srv_capture_hint'))
-      Flex({ wrap: FlexWrap.Wrap }) {
-        this.action(() => this.cameraStarting ? $r('app.string.srv_camera_starting') : (this.cameraRunning ? $r('app.string.srv_camera_stop') : $r('app.string.srv_camera_start')),
-          () => this.running && !this.cameraStarting, () => {
+    Column() {
+      HmFootnote($r('app.string.srv_capture_hint'))
+      Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.SpaceBetween }) {
+        this.tile($r('sys.symbol.camera'), $r('app.string.svc_ui_tile_camera'),
+          () => this.cameraStarting ? $r('app.string.srv_camera_starting') :
+            (this.cameraRunning ? $r('app.string.svc_ui_on') : $r('app.string.svc_ui_off')),
+          () => this.cameraStarting ? $r('app.string.srv_camera_starting') : (this.cameraRunning ? $r('app.string.srv_camera_stop') : $r('app.string.srv_camera_start')),
+          () => this.cameraRunning, () => this.running && !this.cameraStarting, () => {
             if (this.cameraRunning) this.onStopCamera(); else this.requestCameraStart();
           })
-        this.action(() => this.micStarting ? $r('app.string.srv_mic_starting') : (this.micRunning ? $r('app.string.srv_mic_stop') : $r('app.string.srv_mic_start')),
-          () => this.running && !this.micStarting && !this.recordStarting, () => {
+        this.tile($r('sys.symbol.mic'), $r('app.string.svc_ui_tile_mic'),
+          () => this.micStarting ? $r('app.string.srv_mic_starting') :
+            (this.micRunning ? $r('app.string.svc_ui_on') : $r('app.string.svc_ui_off')),
+          () => this.micStarting ? $r('app.string.srv_mic_starting') : (this.micRunning ? $r('app.string.srv_mic_stop') : $r('app.string.srv_mic_start')),
+          () => this.micRunning, () => this.running && !this.micStarting && !this.recordStarting, () => {
             if (this.micRunning) this.onStopMic(); else this.onStartMic();
           })
-        this.action(() => this.recordStarting ? $r('app.string.srv_cancel_record') : this.recording ? $r('app.string.srv_record_stop') : $r('app.string.srv_record_start'), () => this.recording || (this.running && !this.motionEnabled), () => this.onToggleRecord())
-        this.action(() => $r('app.string.srv_snapshot'), () => this.running, () => this.onSnapshot())
-        this.action(() => this.motionEnabled ? $r('app.string.srv_motion_stop') : $r('app.string.srv_motion_start'), () => !this.cameraStarting, () => this.onToggleMotion())
-      }
-      if (this.motionEnabled || this.recording) {
-        Text(this.recording ? $r('app.string.srv_manual_active') : (this.motionRecording ? $r('app.string.srv_motion_recording') : $r('app.string.srv_motion_active')))
-          .fontSize(13).fontColor(ACCENT)
-      }
-    }.width('100%').padding(16).backgroundColor(PAPER).alignItems(HorizontalAlign.Start)
+        this.tile($r('sys.symbol.record_circle'), $r('app.string.svc_ui_tile_record'),
+          () => this.recordStarting ? $r('app.string.srv_cancel_record') :
+            (this.recording ? $r('app.string.srv_manual_active') : $r('app.string.svc_ui_off')),
+          () => this.recordStarting ? $r('app.string.srv_cancel_record') : this.recording ? $r('app.string.srv_record_stop') : $r('app.string.srv_record_start'),
+          () => this.recording, () => this.recording || (this.running && !this.motionEnabled), () => this.onToggleRecord())
+        this.tile($r('sys.symbol.person_filled_viewfinder'), $r('app.string.svc_ui_tile_motion'),
+          () => this.motionRecording ? $r('app.string.srv_motion_recording') :
+            (this.motionEnabled ? $r('app.string.srv_motion_active') : $r('app.string.svc_ui_off')),
+          () => this.motionEnabled ? $r('app.string.srv_motion_stop') : $r('app.string.srv_motion_start'),
+          () => this.motionEnabled, () => !this.cameraStarting, () => this.onToggleMotion())
+        this.tile($r('sys.symbol.camera_aperture'), $r('app.string.srv_snapshot'), () => 'BMP',
+          () => $r('app.string.srv_snapshot'), () => false, () => this.running, () => this.onSnapshot())
+      }.width('100%').margin({ top: 12 })
+    }.width('100%')
   }
 
   @Builder
   addressPanel() {
-    Column({ space: 8 }) {
-      this.heading($r('app.string.srv_addresses'), () => $r('app.string.srv_addresses_hint'))
-      Text(this.rtspUrl).fontSize(14).fontColor(INK).copyOption(CopyOptions.LocalDevice)
-      this.action(() => $r('app.string.srv_copy_safe'), () => true, () => this.copyRtspAddress())
-      this.action(() => $r('app.string.srv_copy_url'), () => true, () => this.copyRtspAddress(true))
-      Divider()
-      Text(this.httpRunning ? this.httpUrl : $r('app.string.srv_web_idle')).fontSize(14).fontColor(MUTED).copyOption(CopyOptions.LocalDevice)
-      this.action(() => this.httpRunning ? $r('app.string.srv_web_stop') : $r('app.string.srv_web_start'), () => this.running, () => this.onToggleHttp())
-    }.width('100%').padding(16).backgroundColor(PAPER).alignItems(HorizontalAlign.Start)
+    Column() {
+      HmFootnote($r('app.string.srv_addresses_hint'))
+      HmGroupTitle('RTSP')
+      Column({ space: 12 }) {
+        Text(this.rtspUrl).fontSize(16).fontColor(HM_TEXT).width('100%').copyOption(CopyOptions.LocalDevice)
+          .wordBreak(WordBreak.BREAK_ALL)
+        this.action(() => $r('app.string.srv_copy_safe'), () => true, () => this.copyRtspAddress(), () => 'emphasis')
+        this.action(() => $r('app.string.srv_copy_url'), () => true, () => this.copyRtspAddress(true))
+      }.attributeModifier(hmCard).padding(16)
+      HmGroupTitle($r('app.string.svc_ui_web'))
+      Column({ space: 12 }) {
+        Row({ space: 8 }) {
+          Circle().width(8).height(8).fill(this.httpRunning ? HM_SUCCESS : HM_TEXT_TERTIARY)
+          Text(this.httpRunning ? this.httpUrl : $r('app.string.srv_web_idle')).fontSize(16)
+            .fontColor(this.httpRunning ? HM_TEXT : HM_TEXT_SECONDARY).layoutWeight(1)
+            .copyOption(CopyOptions.LocalDevice).wordBreak(WordBreak.BREAK_ALL)
+        }.width('100%')
+        this.action(() => this.httpRunning ? $r('app.string.srv_web_stop') : $r('app.string.srv_web_start'),
+          () => this.running, () => this.onToggleHttp(), () => this.httpRunning ? 'danger' : 'normal')
+      }.attributeModifier(hmCard).padding(16)
+    }.width('100%')
   }
 
   @Builder
   sharePanel() {
-    Column({ space: 12 }) {
-      Text($r('app.string.svc_ui_qr_hint')).fontSize(14).fontColor(MUTED)
+    Column({ space: 16 }) {
+      Text($r('app.string.svc_ui_qr_hint')).fontSize(14).fontColor(HM_TEXT_SECONDARY).textAlign(TextAlign.Center)
+        .width('100%').padding({ left: 12, right: 12, top: 8 })
       if (this.httpRunning) {
-        this.choice($r('app.string.svc_ui_protocol'), ['RTSP', 'HTTP'], () => this.shareWeb ? 1 : 0,
-          (idx: number) => { this.shareWeb = idx === 1; })
+        Row({ space: 2 }) {
+          this.segment('RTSP', () => !this.shareWeb, () => { this.shareWeb = false; })
+          this.segment('HTTP', () => this.shareWeb, () => { this.shareWeb = true; })
+        }.padding(2).borderRadius(20).backgroundColor(HM_FILL).accessibilityGroup(true)
+          .accessibilityText($r('app.string.svc_ui_protocol'))
       }
-      QRCode(this.shareWeb && this.httpRunning ? this.httpUrl : this.rtspUrl)
-        .size({ width: 200, height: 200 }).constraintSize({ maxWidth: '100%' }).padding(12)
-        .color('#000000').backgroundColor('#FFFFFF').accessibilityLevel('no')
-      Text(this.shareWeb && this.httpRunning ? this.httpUrl : this.rtspUrl).fontColor(INK).fontSize(15)
-        .copyOption(CopyOptions.LocalDevice).textAlign(TextAlign.Center)
-    }.width('100%').padding(16)
+      Column({ space: 16 }) {
+        QRCode(this.shareWeb && this.httpRunning ? this.httpUrl : this.rtspUrl)
+          .width(216).height(216).constraintSize({ maxWidth: '100%' }).padding(12).borderRadius(16)
+          .color('#000000').backgroundColor('#FFFFFF').accessibilityLevel('no')
+        Text(this.shareWeb && this.httpRunning ? this.httpUrl : this.rtspUrl).fontColor(HM_TEXT).fontSize(16)
+          .fontWeight(FontWeight.Medium).copyOption(CopyOptions.LocalDevice).textAlign(TextAlign.Center)
+          .wordBreak(WordBreak.BREAK_ALL)
+      }.attributeModifier(hmCard).padding(24).alignItems(HorizontalAlign.Center)
+    }.width('100%').alignItems(HorizontalAlign.Center)
+  }
+
+  @Builder
+  segment(label: string, selected: () => boolean, run: () => void) {
+    Button(label, { type: ButtonType.Capsule }).width(96).height(36).fontSize(14).fontWeight(FontWeight.Medium)
+      .fontColor(selected() ? HM_TEXT : HM_TEXT_SECONDARY).backgroundColor(selected() ? HM_CARD : Color.Transparent)
+      .onClick(run)
   }
 
   @Builder
   publishPanel() {
-    Column({ space: 8 }) {
-      this.heading($r('app.string.srv_rtmp'), () => this.rtmpStatus)
-      TextInput({ text: this.rtmpUrl, placeholder: $r('app.string.srv_rtmp_hint') }).fontSize(14)
-        .type(InputType.Password).enableAutoFill(false).onChange((v: string) => {
-          if (this.rtmpUrl !== v) this.onStopRtmp();
-          this.rtmpUrl = v;
-        })
-      Flex({ wrap: FlexWrap.Wrap }) {
-        this.action(() => this.rtmpState === 'idle' ? $r('app.string.srv_publish_start') :
-          (this.rtmpState === 'publishing' ? $r('app.string.srv_publish_stop') : $r('app.string.srv_publish_cancel')), () => this.running, () => {
-            if (this.rtmpState === 'idle') this.onStartRtmp(); else this.onStopRtmp();
+    Column() {
+      Column({ space: 12 }) {
+        Row({ space: 8 }) {
+          Circle().width(8).height(8).fill(this.rtmpState === 'publishing' ? HM_SUCCESS :
+            (this.rtmpState === 'idle' ? HM_TEXT_TERTIARY : HM_WARNING))
+          Text(this.rtmpStatus).fontSize(14).fontColor(HM_TEXT_SECONDARY).layoutWeight(1)
+        }.width('100%').padding({ top: 4 })
+        TextInput({ text: this.rtmpUrl, placeholder: $r('app.string.srv_rtmp_hint') }).attributeModifier(hmInput)
+          .type(InputType.Password).enableAutoFill(false).onChange((v: string) => {
+            if (this.rtmpUrl !== v) this.onStopRtmp();
+            this.rtmpUrl = v;
           })
+        this.action(() => this.rtmpState === 'idle' ? $r('app.string.srv_publish_start') :
+          (this.rtmpState === 'publishing' ? $r('app.string.srv_publish_stop') : $r('app.string.srv_publish_cancel')),
+          () => this.running, () => {
+            if (this.rtmpState === 'idle') this.onStartRtmp(); else this.onStopRtmp();
+          }, () => this.rtmpState === 'idle' ? 'emphasis' : 'danger')
         this.action(() => $r('app.string.srv_manage_targets'), () => true, () => this.openRtmpAddresses())
-      }
-    }.width('100%').padding(16).backgroundColor(PAPER).alignItems(HorizontalAlign.Start)
+      }.attributeModifier(hmCard).padding(16).margin({ top: 8 })
+    }.width('100%')
   }
 
   @Builder
   diagnosticsPanel() {
-    Column({ space: 8 }) {
-      this.action(() => this.patternRunning ? $r('app.string.srv_pattern_stop') : $r('app.string.srv_pattern_start'),
-        () => this.running && !this.cameraStarting, () => {
-          if (this.patternRunning) this.onStopPattern(); else this.onStartPattern();
-        })
-      this.heading($r('app.string.srv_log'), () => $r('app.string.srv_log_hint'))
-      ForEach(this.logs, (item: string) => {
-        Text(item).fontSize(12).fontFamily('monospace').fontColor(MUTED)
-      }, (item: string, idx: number) => `${idx}:${item}`)
-    }.width('100%').padding(16).backgroundColor(PAPER).alignItems(HorizontalAlign.Start)
+    Column() {
+      Column() {
+        this.action(() => this.patternRunning ? $r('app.string.srv_pattern_stop') : $r('app.string.srv_pattern_start'),
+          () => this.running && !this.cameraStarting, () => {
+            if (this.patternRunning) this.onStopPattern(); else this.onStartPattern();
+          })
+      }.attributeModifier(hmCard).padding(16).margin({ top: 8 })
+      HmGroupTitle($r('app.string.srv_log'))
+      Column({ space: 6 }) {
+        ForEach(this.logs, (item: string) => {
+          Text(item).fontSize(12).fontFamily('monospace').fontColor(HM_TEXT_SECONDARY).width('100%')
+            .wordBreak(WordBreak.BREAK_ALL)
+        }, (item: string, idx: number) => `${idx}:${item}`)
+      }.attributeModifier(hmCard).padding(16)
+      HmFootnote($r('app.string.srv_log_hint'))
+    }.width('100%')
   }
 
   @Builder
-  category(title: Resource) {
-    Text(title).fontSize(14).fontWeight(FontWeight.Bold).fontColor(ACCENT)
-      .width('100%').padding({ left: 16, top: 16, bottom: 6 })
-  }
-
-  @Builder
-  preference(title: Resource, summary: ResourceStr, run: () => void) {
-    Button({ type: ButtonType.Normal }) {
-      Row({ space: 10 }) {
-        Column({ space: 2 }) {
-          Text(title).fontSize(18).fontColor(INK)
-          if (summary !== '') { Text(summary).fontSize(14).fontColor(MUTED) }
-        }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-      }.width('100%').padding({ left: 16, right: 16, top: 14, bottom: 14 })
-    }.width('100%').height('auto').constraintSize({ minHeight: 48 }).padding(0)
-      .borderRadius(0).backgroundColor(PAPER).accessibilityText(title).onClick(run)
-    Divider().color(ANDROID_DIVIDER)
+  preference(icon: Resource, title: Resource, summary: ResourceStr, run: () => void, divider: boolean = true) {
+    Column() {
+      Button({ type: ButtonType.Normal }) {
+        Row({ space: 12 }) {
+          Stack() {
+            SymbolGlyph(icon).fontSize(18).fontColor([HM_BRAND]).accessibilityLevel('no')
+          }.width(32).height(32).borderRadius(10).backgroundColor(HM_BRAND_TINT)
+          Column({ space: 2 }) {
+            Text(title).fontSize(16).fontWeight(FontWeight.Medium).fontColor(HM_TEXT)
+            if (summary !== '') {
+              Text(summary).fontSize(12).fontColor(HM_TEXT_SECONDARY).maxLines(2)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+          }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+          SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(16).fontColor([HM_TEXT_TERTIARY]).accessibilityLevel('no')
+        }.width('100%').constraintSize({ minHeight: HM_ROW_MIN_HEIGHT }).padding({ top: 8, bottom: 8 })
+      }.width('100%').height('auto').padding(0).borderRadius(12).backgroundColor(Color.Transparent)
+        .accessibilityText(title).onClick(run)
+      if (divider) { Divider().color(HM_DIVIDER).strokeWidth(0.5).margin({ left: 44 }) }
+    }.width('100%')
   }
 
   @Builder
   settingsHome() {
-    this.preference($r('app.string.srv_cloud'), $r('app.string.svc_ui_cloud_hint'), () => router.pushUrl({ url: 'pages/CloudArchive' }))
-    this.preference($r('app.string.svc_ui_format'), this.recordVideo === 0 ? $r('app.string.srv_shared') : CODECS[this.recordVideo - 1],
-      () => this.openPreference('record'))
-    this.preference($r('app.string.svc_ui_storage'), $r('app.string.srv_download_hint'), () => this.openPreference('storage'))
-    this.category($r('app.string.svc_ui_motion_category'))
-    this.motionPreferences()
-    this.category($r('app.string.svc_ui_viewer'))
-    this.preference($r('app.string.srv_view_live'), '', () => router.pushUrl({ url: 'pages/Player' }))
-    this.preference($r('app.string.srv_playback'), '', () => router.pushUrl({ url: 'pages/Playback' }))
-    this.preference($r('app.string.srv_onvif'), '', () => router.pushUrl({ url: 'pages/OnvifScan' }))
-    this.category($r('app.string.svc_ui_server'))
-    this.preference($r('app.string.svc_ui_camera'), $r('app.string.svc_ui_camera_hint'), () => this.openPreference('camera'))
-    this.preference($r('app.string.svc_ui_encoder'), CODECS[this.codecIdx], () => this.openPreference('encoder'))
-    this.preference($r('app.string.srv_overlay'), $r('app.string.svc_ui_overlay_hint'), () => this.openPreference('overlay'))
-    this.preference($r('app.string.srv_audio'), '', () => this.openPreference('audio'))
-    this.preference($r('app.string.srv_manage_targets'), '', () => this.openRtmpAddresses())
-    this.preference($r('app.string.srv_startup'), '', () => this.openPreference('startup'))
-    this.preference($r('app.string.srv_network'), '', () => this.openPreference('network'))
-    this.preference($r('app.string.srv_lan'), $r('app.string.svc_ui_lan_hint'), () => router.pushUrl({ url: 'pages/LanServiceSettings' }))
-    this.category($r('app.string.srv_external'))
-    this.preference($r('app.string.srv_delivery'), '', () => router.pushUrl({ url: 'pages/Delivery' }))
+    HmGroupTitle($r('app.string.svc_ui_recording'))
+    Column() {
+      this.preference($r('sys.symbol.cloud'), $r('app.string.srv_cloud'), $r('app.string.svc_ui_cloud_hint'),
+        () => router.pushUrl({ url: 'pages/CloudArchive' }))
+      this.preference($r('sys.symbol.video'), $r('app.string.svc_ui_format'),
+        this.recordVideo === 0 ? $r('app.string.srv_shared') : CODECS[this.recordVideo - 1], () => this.openPreference('record'))
+      this.preference($r('sys.symbol.folder'), $r('app.string.svc_ui_storage'), $r('app.string.srv_download_hint'),
+        () => this.openPreference('storage'), false)
+    }.attributeModifier(hmCard)
+    HmGroupTitle($r('app.string.svc_ui_motion_category'))
+    Column() { this.motionPreferences() }.attributeModifier(hmCard)
+    HmGroupTitle($r('app.string.svc_ui_viewer'))
+    Column() {
+      this.preference($r('sys.symbol.play_video'), $r('app.string.srv_view_live'), '', () => router.pushUrl({ url: 'pages/Player' }))
+      this.preference($r('sys.symbol.play_circle'), $r('app.string.srv_playback'), '', () => router.pushUrl({ url: 'pages/Playback' }))
+      this.preference($r('sys.symbol.magnifyingglass'), $r('app.string.srv_onvif'), '',
+        () => router.pushUrl({ url: 'pages/OnvifScan' }), false)
+    }.attributeModifier(hmCard)
+    HmGroupTitle($r('app.string.svc_ui_server'))
+    Column() {
+      this.preference($r('sys.symbol.camera'), $r('app.string.svc_ui_camera'), $r('app.string.svc_ui_camera_hint'),
+        () => this.openPreference('camera'))
+      this.preference($r('sys.symbol.slider_horizontal_2'), $r('app.string.svc_ui_encoder'), CODECS[this.codecIdx],
+        () => this.openPreference('encoder'))
+      this.preference($r('sys.symbol.textformat'), $r('app.string.srv_overlay'), $r('app.string.svc_ui_overlay_hint'),
+        () => this.openPreference('overlay'))
+      this.preference($r('sys.symbol.mic'), $r('app.string.srv_audio'), '', () => this.openPreference('audio'))
+      this.preference($r('sys.symbol.dot_radiowaves_left_and_right'), $r('app.string.srv_manage_targets'), '',
+        () => this.openRtmpAddresses())
+      this.preference($r('sys.symbol.power'), $r('app.string.srv_startup'), '', () => this.openPreference('startup'))
+      this.preference($r('sys.symbol.lock'), $r('app.string.srv_network'), '', () => this.openPreference('network'))
+      this.preference($r('sys.symbol.wifi_router'), $r('app.string.srv_lan'), $r('app.string.svc_ui_lan_hint'),
+        () => router.pushUrl({ url: 'pages/LanServiceSettings' }), false)
+    }.attributeModifier(hmCard)
+    HmGroupTitle($r('app.string.srv_external'))
+    Column() {
+      this.preference($r('sys.symbol.envelope'), $r('app.string.srv_delivery'), '',
+        () => router.pushUrl({ url: 'pages/Delivery' }), false)
+    }.attributeModifier(hmCard)
   }
 
   @Builder
   audioSettings() {
-    Column({ space: 10 }) {
-      this.heading($r('app.string.srv_audio'), () => $r('app.string.srv_audio_hint'))
-      MicProfilePicker({ sampleRate: this.micRate, channels: this.micChannels, running: this.micRunning || this.micStarting,
-        actualRate: this.actualMicRate, actualChannels: this.actualMicChannels,
-        onSampleRate: (v: number) => { this.micRate = v; this.saveSetting('micRate', v); },
-        onChannels: (v: number) => { this.micChannels = v; this.saveSetting('micChannels', v); } })
-    }.width('100%').padding(16).backgroundColor(PAPER)
+    Column() {
+      Column() {
+        MicProfilePicker({ sampleRate: this.micRate, channels: this.micChannels, running: this.micRunning || this.micStarting,
+          actualRate: this.actualMicRate, actualChannels: this.actualMicChannels,
+          onSampleRate: (v: number) => { this.micRate = v; this.saveSetting('micRate', v); },
+          onChannels: (v: number) => { this.micChannels = v; this.saveSetting('micChannels', v); } })
+      }.attributeModifier(hmCard).margin({ top: 8 })
+      HmFootnote($r('app.string.srv_audio_hint'))
+    }.width('100%')
   }
 
   @Builder
   videoSettings() {
-    Column({ space: 10 }) {
-      this.heading($r('app.string.svc_ui_camera'), () => $r('app.string.svc_ui_camera_hint'))
-      this.choice($r('app.string.srv_facing'), FACING, () => this.facingIdx, (idx: number) => this.selectFacing(idx))
-      CameraProfilePicker({ resolutions: this.resolutions, selectedWidth: this.cameraWidth,
-        selectedHeight: this.cameraHeight, cameraRunning: this.cameraRunning, fpsInfo: this.fpsInfo,
-        onResolution: (size: CameraResolution) => this.selectResolution(size),
-        onCaptureFps: (range: CaptureFpsRange) => this.selectCaptureFps(range), devices: this.devices,
-        deviceId: this.deviceId, focusInfo: this.focusInfo, onDevice: (v: CameraDeviceOption) => this.selectDevice(v),
-        onFocusMode: (v: number) => this.setFocusMode(v), onFocusCenter: () => this.focusCenter() })
-      if (this.dualAvailable || this.dualLayout !== 0) {
-        this.choice($r('app.string.srv_dual'), [$r('app.string.srv_single'), $r('app.string.srv_pip'),
-          $r('app.string.srv_side'), $r('app.string.srv_stack')], () => this.dualLayout,
-          (idx: number) => this.setDualLayout(idx))
-      }
-      this.choice($r('app.string.srv_rotation'), [$r('app.string.srv_auto'), '0°', '90°', '180°', '270°'],
-        () => [-1,0,90,180,270].indexOf(this.captureRotation), (idx: number) => {
-          this.captureRotation = [-1,0,90,180,270][idx]; this.saveSetting('captureRotation', this.captureRotation);
-        })
-      this.toggle($r('app.string.srv_mirror'), () => this.captureMirror, (on: boolean) => {
-        this.captureMirror = on; this.saveSetting('captureMirror', on);
-      })
-      Text($r('app.string.srv_orientation_hint')).fontSize(13).fontColor(MUTED)
-    }.width('100%').padding(16).backgroundColor(PAPER).enabled(!this.cameraStarting)
+    Column() {
+      Column() {
+        this.choice($r('app.string.srv_facing'), FACING, () => this.facingIdx, (idx: number) => this.selectFacing(idx))
+        CameraProfilePicker({ resolutions: this.resolutions, selectedWidth: this.cameraWidth,
+          selectedHeight: this.cameraHeight, cameraRunning: this.cameraRunning, fpsInfo: this.fpsInfo,
+          onResolution: (size: CameraResolution) => this.selectResolution(size),
+          onCaptureFps: (range: CaptureFpsRange) => this.selectCaptureFps(range), devices: this.devices,
+          deviceId: this.deviceId, focusInfo: this.focusInfo, onDevice: (v: CameraDeviceOption) => this.selectDevice(v),
+          onFocusMode: (v: number) => this.setFocusMode(v), onFocusCenter: () => this.focusCenter() })
+        if (this.dualAvailable || this.dualLayout !== 0) {
+          this.choice($r('app.string.srv_dual'), [$r('app.string.srv_single'), $r('app.string.srv_pip'),
+            $r('app.string.srv_side'), $r('app.string.srv_stack')], () => this.dualLayout,
+            (idx: number) => this.setDualLayout(idx))
+        }
+        this.choice($r('app.string.srv_rotation'), [$r('app.string.srv_auto'), '0°', '90°', '180°', '270°'],
+          () => [-1,0,90,180,270].indexOf(this.captureRotation), (idx: number) => {
+            this.captureRotation = [-1,0,90,180,270][idx]; this.saveSetting('captureRotation', this.captureRotation);
+          })
+        this.toggle($r('app.string.srv_mirror'), () => this.captureMirror, (on: boolean) => {
+          this.captureMirror = on; this.saveSetting('captureMirror', on);
+        }, false)
+      }.attributeModifier(hmCard).margin({ top: 8 })
+      HmFootnote($r('app.string.srv_orientation_hint'))
+    }.width('100%').enabled(!this.cameraStarting)
   }
 
   @Builder
   encoderSettings() {
-    Column({ space: 10 }) {
-      this.heading($r('app.string.svc_ui_encoder'), () => $r('app.string.srv_video_hint'))
-      this.choice($r('app.string.srv_codec'), CODECS, () => this.codecIdx, (idx: number) => this.selectCodec(idx))
-      CameraProfilePicker({ encoderOnly: true, cameraRunning: this.cameraRunning, encoders: this.encoders,
-        encoderName: this.encoderName, avcProfile: this.avcProfile, onEncoder: (v: EncoderOption) => this.selectEncoder(v),
-        onAvcProfile: (v: number) => this.selectProfile(v) })
-      this.field($r('app.string.srv_bitrate'), () => this.videoBitrate, InputType.Number, (v: string) => {
-        this.videoBitrate = v; this.saveTuning();
-      })
-      this.field($r('app.string.srv_key_interval'), () => this.keyframeInterval, InputType.Number, (v: string) => {
-        this.keyframeInterval = v; this.saveTuning();
-      })
-    }.width('100%').padding(16).backgroundColor(PAPER).enabled(!this.cameraStarting)
+    Column() {
+      Column() {
+        this.choice($r('app.string.srv_codec'), CODECS, () => this.codecIdx, (idx: number) => this.selectCodec(idx))
+        CameraProfilePicker({ encoderOnly: true, cameraRunning: this.cameraRunning, encoders: this.encoders,
+          encoderName: this.encoderName, avcProfile: this.avcProfile, onEncoder: (v: EncoderOption) => this.selectEncoder(v),
+          onAvcProfile: (v: number) => this.selectProfile(v) })
+        this.field($r('app.string.srv_bitrate'), () => this.videoBitrate, InputType.Number, (v: string) => {
+          this.videoBitrate = v; this.saveTuning();
+        })
+        this.field($r('app.string.srv_key_interval'), () => this.keyframeInterval, InputType.Number, (v: string) => {
+          this.keyframeInterval = v; this.saveTuning();
+        }, false)
+      }.attributeModifier(hmCard).margin({ top: 8 })
+      HmFootnote($r('app.string.srv_video_hint'))
+    }.width('100%').enabled(!this.cameraStarting)
   }
 
   @Builder
   networkSettings() {
-    Column({ space: 10 }) {
-      this.heading($r('app.string.srv_network'), () => $r('app.string.srv_network_hint'))
-      this.field($r('app.string.srv_rtsp_port'), () => this.port, InputType.Number, (v: string) => {
-        this.port = v;
-        const port = settingsPort(v);
-        this.fieldNotice(port > 0, 'srv_port_invalid');
-        if (port) { this.saveSetting('port', port); this.refreshUrl(); }
-      })
-      this.field($r('app.string.srv_http_port'), () => this.httpPort, InputType.Number, (v: string) => {
-        this.httpPort = v;
-        const port = settingsPort(v);
-        this.fieldNotice(port > 0, 'srv_port_invalid');
-        if (port) this.saveSetting('httpPort', port);
-      })
-      this.field($r('app.string.srv_path'), () => this.streamPath, InputType.Normal, (v: string) => {
-        this.streamPath = v; this.saveSetting('path', v); this.refreshUrl();
-      })
-      this.field($r('app.string.srv_user'), () => this.user, InputType.Normal, (v: string) => { this.user = v; this.saveSetting('user', v); })
-      this.field($r('app.string.srv_password'), () => this.password, InputType.Password, (v: string) => { this.password = v; this.saveSetting('password', v); })
-      Divider()
-      Text($r('app.string.srv_legacy_hint')).fontSize(13).fontColor(MUTED)
-      this.action(() => this.allowLegacyVideoPassword ? $r('app.string.srv_legacy_disable') : $r('app.string.srv_legacy_enable'),
-        () => true, () => this.configureLegacyVideoPassword())
-    }.width('100%').padding(16).backgroundColor(PAPER)
+    Column() {
+      Column() {
+        this.field($r('app.string.srv_rtsp_port'), () => this.port, InputType.Number, (v: string) => {
+          this.port = v;
+          const port = settingsPort(v);
+          this.fieldNotice(port > 0, 'srv_port_invalid');
+          if (port) { this.saveSetting('port', port); this.refreshUrl(); }
+        })
+        this.field($r('app.string.srv_http_port'), () => this.httpPort, InputType.Number, (v: string) => {
+          this.httpPort = v;
+          const port = settingsPort(v);
+          this.fieldNotice(port > 0, 'srv_port_invalid');
+          if (port) this.saveSetting('httpPort', port);
+        })
+        this.field($r('app.string.srv_path'), () => this.streamPath, InputType.Normal, (v: string) => {
+          this.streamPath = v; this.saveSetting('path', v); this.refreshUrl();
+        })
+        this.field($r('app.string.srv_user'), () => this.user, InputType.Normal, (v: string) => { this.user = v; this.saveSetting('user', v); })
+        this.field($r('app.string.srv_password'), () => this.password, InputType.Password,
+          (v: string) => { this.password = v; this.saveSetting('password', v); }, false)
+      }.attributeModifier(hmCard).margin({ top: 8 })
+      HmFootnote($r('app.string.srv_network_hint'))
+      HmGroupTitle($r('app.string.svc_ui_legacy'))
+      Column() {
+        this.action(() => this.allowLegacyVideoPassword ? $r('app.string.srv_legacy_disable') : $r('app.string.srv_legacy_enable'),
+          () => true, () => this.configureLegacyVideoPassword(), () => this.allowLegacyVideoPassword ? 'danger' : 'normal')
+      }.attributeModifier(hmCard).padding(16)
+      HmFootnote($r('app.string.srv_legacy_hint'))
+    }.width('100%')
   }
 
   @Builder
   recordSettings() {
-    Column({ space: 10 }) {
-      this.heading($r('app.string.svc_ui_format'), () => $r('app.string.srv_record_hint'))
-      this.choice($r('app.string.srv_record_video'), [$r('app.string.srv_shared'), 'H.264 / AVC', 'H.265 / HEVC'],
-        () => this.recordVideo, (idx: number) => { this.recordVideo = idx; this.saveSetting('recordVideoMode', idx); })
-      if (this.recordVideo !== 0) {
-        Text($r('app.string.srv_reencode_hint')).fontSize(13).fontColor(MUTED)
-        this.field($r('app.string.srv_rec_bitrate'), () => this.recordBitrateKbps, InputType.Number, (v: string) => {
-          this.recordBitrateKbps = v; this.saveSetting('recordBitrateKbps', v);
-        })
-        this.field($r('app.string.srv_rec_gop'), () => this.recordGopMs, InputType.Number, (v: string) => {
-          this.recordGopMs = v; this.saveSetting('recordGopMs', v);
-        })
-      }
-      this.choice($r('app.string.srv_record_audio'), [$r('app.string.srv_silent'), $r('app.string.srv_open_mic'),
-        $r('app.string.srv_record_mic')], () => this.recordAudio,
-        (idx: number) => { this.recordAudio = idx; this.saveSetting('recordAudioMode', idx); })
-      Text($r('app.string.srv_record_audio_hint')).fontSize(13).fontColor(MUTED)
-    }.width('100%').padding(16).backgroundColor(PAPER)
+    Column() {
+      Column() {
+        this.choice($r('app.string.srv_record_video'), [$r('app.string.srv_shared'), 'H.264 / AVC', 'H.265 / HEVC'],
+          () => this.recordVideo, (idx: number) => { this.recordVideo = idx; this.saveSetting('recordVideoMode', idx); })
+        if (this.recordVideo !== 0) {
+          this.field($r('app.string.srv_rec_bitrate'), () => this.recordBitrateKbps, InputType.Number, (v: string) => {
+            this.recordBitrateKbps = v; this.saveSetting('recordBitrateKbps', v);
+          })
+          this.field($r('app.string.srv_rec_gop'), () => this.recordGopMs, InputType.Number, (v: string) => {
+            this.recordGopMs = v; this.saveSetting('recordGopMs', v);
+          })
+        }
+        this.choice($r('app.string.srv_record_audio'), [$r('app.string.srv_silent'), $r('app.string.srv_open_mic'),
+          $r('app.string.srv_record_mic')], () => this.recordAudio,
+          (idx: number) => { this.recordAudio = idx; this.saveSetting('recordAudioMode', idx); }, false)
+      }.attributeModifier(hmCard).margin({ top: 8 })
+      HmFootnote($r('app.string.srv_record_hint'))
+      if (this.recordVideo !== 0) { HmFootnote($r('app.string.srv_reencode_hint')) }
+      HmFootnote($r('app.string.srv_record_audio_hint'))
+    }.width('100%')
   }
 
   @Builder
   motionPreferences() {
-    Column({ space: 12 }) {
-      this.toggle($r('app.string.srv_limit'), () => this.segFourGb, (on: boolean) => {
-        this.segFourGb = on; this.saveSetting('four_gb_limit', on);
-      })
-      this.field($r('app.string.srv_segment'), () => this.segMinutes, InputType.Number, (v: string) => {
-        // Android: up to 4 digits. An empty or non-numeric field keeps the saved length.
-        this.segMinutes = v;
-        if (/^[0-9]{1,4}$/.test(v.trim())) this.saveSetting('each_segment_length', Number(v.trim()));
-      })
-      Row({ space: 8 }) {
-        Text($r('app.string.srv_motion_hold')).fontSize(14).fontColor(INK).layoutWeight(1)
-        TextInput({ text: this.motionTimeout }).width('40%').type(InputType.Number).accessibilityText($r('app.string.srv_motion_hold'))
-          .onChange((v: string) => { this.motionTimeout = v; })
-          .onSubmit(() => this.normalizeMotionTimeout()).onBlur(() => this.normalizeMotionTimeout())
-      }.width('100%')
-    }.width('100%').padding(16)
+    this.toggle($r('app.string.srv_limit'), () => this.segFourGb, (on: boolean) => {
+      this.segFourGb = on; this.saveSetting('four_gb_limit', on);
+    })
+    this.field($r('app.string.srv_segment'), () => this.segMinutes, InputType.Number, (v: string) => {
+      // Android: up to 4 digits. An empty or non-numeric field keeps the saved length.
+      this.segMinutes = v;
+      if (/^[0-9]{1,4}$/.test(v.trim())) this.saveSetting('each_segment_length', Number(v.trim()));
+    })
+    Row({ space: 12 }) {
+      Text($r('app.string.srv_motion_hold')).fontSize(16).fontWeight(FontWeight.Medium).fontColor(HM_TEXT).layoutWeight(1)
+      TextInput({ text: this.motionTimeout }).width('46%').attributeModifier(hmInput).textAlign(TextAlign.End)
+        .type(InputType.Number).accessibilityText($r('app.string.srv_motion_hold'))
+        .onChange((v: string) => { this.motionTimeout = v; })
+        .onSubmit(() => this.normalizeMotionTimeout()).onBlur(() => this.normalizeMotionTimeout())
+    }.width('100%').constraintSize({ minHeight: HM_ROW_MIN_HEIGHT }).padding({ top: 8, bottom: 8 })
   }
 
   @Builder
   storageSettings() {
-    Column({ space: 10 }) {
-      Text($r('app.string.srv_download_hint')).fontSize(13).fontColor(MUTED)
-      this.action(() => this.copyDownloads ? $r('app.string.srv_download_off') : $r('app.string.srv_download_on'),
-        () => !this.authorizingDownload, () => this.toggleDownloadCopies())
-    }.width('100%').padding(16).backgroundColor(PAPER)
+    Column() {
+      Column() {
+        this.action(() => this.copyDownloads ? $r('app.string.srv_download_off') : $r('app.string.srv_download_on'),
+          () => !this.authorizingDownload, () => this.toggleDownloadCopies(), () => this.copyDownloads ? 'danger' : 'emphasis')
+      }.attributeModifier(hmCard).padding(16).margin({ top: 8 })
+      HmFootnote($r('app.string.srv_download_hint'))
+    }.width('100%')
   }
 
   @Builder
   startupSettings() {
-    Column({ space: 10 }) {
-      this.heading($r('app.string.srv_startup'), () => $r('app.string.srv_startup_hint'))
-      this.toggle($r('app.string.srv_auto_rtsp'), () => this.autoRtsp, (on: boolean) => {
-        this.autoRtsp = on; this.saveSetting('auto_rtsp_after_turn_on', on);
-      })
-      this.toggle($r('app.string.srv_auto_rtmp'), () => this.autoRtmp, (on: boolean) => {
-        this.autoRtmp = on; this.saveSetting('auto_rtmp_after_turn_on', on);
-      })
-      this.toggle($r('app.string.srv_on_connect'), () => this.camOnConnect, (on: boolean) => {
-        this.camOnConnect = on; this.saveSetting('start_camera_on_connect', on);
-      })
-      this.toggle($r('app.string.srv_keep_screen'), () => this.keepScreenOn, (on: boolean) => {
-        this.keepScreenOn = on; this.saveSetting('keepScreenOn', on); this.updateKeepScreenOn();
-      })
-      Divider()
-      Text($r('app.string.srv_boot_state', this.bootStatus)).fontSize(14).fontColor(MUTED)
-      this.action(() => $r('app.string.srv_boot_query'), () => true, () => this.checkBootStart())
-    }.width('100%').padding(16).backgroundColor(PAPER).alignItems(HorizontalAlign.Start)
+    Column() {
+      Column() {
+        this.toggle($r('app.string.srv_auto_rtsp'), () => this.autoRtsp, (on: boolean) => {
+          this.autoRtsp = on; this.saveSetting('auto_rtsp_after_turn_on', on);
+        })
+        this.toggle($r('app.string.srv_auto_rtmp'), () => this.autoRtmp, (on: boolean) => {
+          this.autoRtmp = on; this.saveSetting('auto_rtmp_after_turn_on', on);
+        })
+        this.toggle($r('app.string.srv_on_connect'), () => this.camOnConnect, (on: boolean) => {
+          this.camOnConnect = on; this.saveSetting('start_camera_on_connect', on);
+        })
+        this.toggle($r('app.string.srv_keep_screen'), () => this.keepScreenOn, (on: boolean) => {
+          this.keepScreenOn = on; this.saveSetting('keepScreenOn', on); this.updateKeepScreenOn();
+        }, false)
+      }.attributeModifier(hmCard).margin({ top: 8 })
+      HmFootnote($r('app.string.srv_startup_hint'))
+      Column({ space: 12 }) {
+        Text($r('app.string.srv_boot_state', this.bootStatus)).fontSize(16).fontColor(HM_TEXT).width('100%')
+        this.action(() => $r('app.string.srv_boot_query'), () => true, () => this.checkBootStart())
+      }.attributeModifier(hmCard).padding(16).margin({ top: 20 })
+    }.width('100%')
   }
 
   @Builder
   overlaySettings() {
-    Column({ space: 10 }) {
-      this.heading($r('app.string.srv_overlay'), () => $r('app.string.srv_ov_hint'))
-      this.toggle($r('app.string.srv_text_on'), () => this.osdEnabled, (on: boolean) => this.onToggleOsd(on))
-      this.choice($r('app.string.srv_text_pos'), OSD_POSITIONS, () => this.osdPositionIdx, (idx: number) => {
-        this.osdPositionIdx = idx; this.saveSetting('text_position', idx); this.applyOsd(false);
-      })
-      this.choice($r('app.string.srv_style'), OSD_FONT_STYLES, () => this.osdFontStyleIdx, (idx: number) => {
-        this.osdFontStyleIdx = idx; this.saveSetting('font_style', idx); this.applyOsd(false);
-      })
-      OsdFontSettings({ font: this.osdFont, onChange: (f: OsdFontOptions) => {
-        this.osdFont = f; this.saveSetting('osd_font_size', f.fontSize); this.saveSetting('text_font', f.fontFamily);
-        this.saveSetting('osd_font_path', f.fontPath); this.applyOsd(false);
-      } })
-      this.field($r('app.string.srv_text_pad'), () => this.osdPadding, InputType.Number, (v: string) => {
-        this.osdPadding = v; this.saveSetting('osd_padding_int', parseInt(v) || 0); this.applyOsd(false);
-      })
-      this.field($r('app.string.srv_color'), () => this.osdColor, InputType.Normal, (v: string) => {
-        this.osdColor = v;  // Keep the user's text while typing; save only a complete color.
-        const color = osdColorValue(v);
-        this.fieldNotice(!!color, 'srv_color_invalid');
-        if (color) { this.osdColorSaved = color; this.saveSetting('text_color', color); this.applyOsd(false); }
-      })
-      this.field($r('app.string.srv_custom'), () => this.osdCustomText, InputType.Normal, (v: string) => {
-        this.osdCustomText = v; this.saveSetting('text_custom', v); this.applyOsd(false);
-      })
-      this.toggle($r('app.string.srv_time'), () => this.osdShowTimestamp, (on: boolean) => {
-        this.osdShowTimestamp = on; this.saveSetting('display_timestamp', on); this.applyOsd(false);
-      })
-      this.toggle($r('app.string.srv_device'), () => this.osdShowDevName, (on: boolean) => {
-        this.osdShowDevName = on; this.saveSetting('display_dev_name', on); this.applyOsd(false);
-      })
-      this.toggle($r('app.string.srv_battery'), () => this.osdShowBattery, (on: boolean) => {
-        this.osdShowBattery = on; this.saveSetting('display_battery_info', on); this.applyOsd(false);
-      })
-      this.toggle($r('app.string.srv_location'), () => this.osdShowGps, (on: boolean) => {
-        this.osdShowGps = on; this.saveSetting('display_gps_location', on); this.applyOsd(false, on);
-      })
-      this.choice($r('app.string.srv_speed'), ['km/h', 'mph'], () => this.osdSpeedUnitIdx, (idx: number) => {
-        this.osdSpeedUnitIdx = idx; this.osdSpeedMph = idx === 1; this.saveSetting('speed_unit', idx); this.applyOsd(false);
-      })
-      Divider()
-      this.toggle($r('app.string.srv_wm_on'), () => this.wmEnabled, (on: boolean) => this.onToggleWatermark(on))
-      this.choice($r('app.string.srv_wm_pos'), OSD_POSITIONS, () => this.wmPositionIdx, (idx: number) => {
-        this.wmPositionIdx = idx; this.saveSetting('watermark_position', idx); this.applyOsd(false);
-      })
-      this.field($r('app.string.srv_wm_pad'), () => this.wmPadding, InputType.Number, (v: string) => {
-        this.wmPadding = v; this.saveSetting('watermark_padding_int', parseInt(v) || 0); this.applyOsd(false);
-      })
-      this.field($r('app.string.srv_wm_area'), () => this.wmMaxArea, InputType.Number, (v: string) => {
-        this.wmMaxArea = v; this.saveSetting('watermark_max_area_occupied_int', parseInt(v) || 10); this.applyOsd(false);
-      })
-      this.action(() => $r('app.string.srv_wm_pick'), () => true, () => this.onPickWatermark())
-    }.width('100%').padding(16).backgroundColor(PAPER).alignItems(HorizontalAlign.Start)
+    Column() {
+      HmFootnote($r('app.string.srv_ov_hint'))
+      HmGroupTitle($r('app.string.svc_ui_osd_text'))
+      Column() {
+        this.toggle($r('app.string.srv_text_on'), () => this.osdEnabled, (on: boolean) => this.onToggleOsd(on))
+        this.choice($r('app.string.srv_text_pos'), OSD_POSITIONS, () => this.osdPositionIdx, (idx: number) => {
+          this.osdPositionIdx = idx; this.saveSetting('text_position', idx); this.applyOsd(false);
+        })
+        this.choice($r('app.string.srv_style'), OSD_FONT_STYLES, () => this.osdFontStyleIdx, (idx: number) => {
+          this.osdFontStyleIdx = idx; this.saveSetting('font_style', idx); this.applyOsd(false);
+        })
+        OsdFontSettings({ font: this.osdFont, onChange: (f: OsdFontOptions) => {
+          this.osdFont = f; this.saveSetting('osd_font_size', f.fontSize); this.saveSetting('text_font', f.fontFamily);
+          this.saveSetting('osd_font_path', f.fontPath); this.applyOsd(false);
+        } })
+        this.field($r('app.string.srv_text_pad'), () => this.osdPadding, InputType.Number, (v: string) => {
+          this.osdPadding = v; this.saveSetting('osd_padding_int', parseInt(v) || 0); this.applyOsd(false);
+        })
+        this.field($r('app.string.srv_color'), () => this.osdColor, InputType.Normal, (v: string) => {
+          this.osdColor = v;  // Keep the user's text while typing; save only a complete color.
+          const color = osdColorValue(v);
+          this.fieldNotice(!!color, 'srv_color_invalid');
+          if (color) { this.osdColorSaved = color; this.saveSetting('text_color', color); this.applyOsd(false); }
+        })
+        this.field($r('app.string.srv_custom'), () => this.osdCustomText, InputType.Normal, (v: string) => {
+          this.osdCustomText = v; this.saveSetting('text_custom', v); this.applyOsd(false);
+        }, false)
+      }.attributeModifier(hmCard)
+      HmGroupTitle($r('app.string.svc_ui_osd_content'))
+      Column() {
+        this.toggle($r('app.string.srv_time'), () => this.osdShowTimestamp, (on: boolean) => {
+          this.osdShowTimestamp = on; this.saveSetting('display_timestamp', on); this.applyOsd(false);
+        })
+        this.toggle($r('app.string.srv_device'), () => this.osdShowDevName, (on: boolean) => {
+          this.osdShowDevName = on; this.saveSetting('display_dev_name', on); this.applyOsd(false);
+        })
+        this.toggle($r('app.string.srv_battery'), () => this.osdShowBattery, (on: boolean) => {
+          this.osdShowBattery = on; this.saveSetting('display_battery_info', on); this.applyOsd(false);
+        })
+        this.toggle($r('app.string.srv_location'), () => this.osdShowGps, (on: boolean) => {
+          this.osdShowGps = on; this.saveSetting('display_gps_location', on); this.applyOsd(false, on);
+        })
+        this.choice($r('app.string.srv_speed'), ['km/h', 'mph'], () => this.osdSpeedUnitIdx, (idx: number) => {
+          this.osdSpeedUnitIdx = idx; this.osdSpeedMph = idx === 1; this.saveSetting('speed_unit', idx); this.applyOsd(false);
+        }, false)
+      }.attributeModifier(hmCard)
+      HmGroupTitle($r('app.string.svc_ui_osd_watermark'))
+      Column() {
+        this.toggle($r('app.string.srv_wm_on'), () => this.wmEnabled, (on: boolean) => this.onToggleWatermark(on))
+        this.choice($r('app.string.srv_wm_pos'), OSD_POSITIONS, () => this.wmPositionIdx, (idx: number) => {
+          this.wmPositionIdx = idx; this.saveSetting('watermark_position', idx); this.applyOsd(false);
+        })
+        this.field($r('app.string.srv_wm_pad'), () => this.wmPadding, InputType.Number, (v: string) => {
+          this.wmPadding = v; this.saveSetting('watermark_padding_int', parseInt(v) || 0); this.applyOsd(false);
+        })
+        this.field($r('app.string.srv_wm_area'), () => this.wmMaxArea, InputType.Number, (v: string) => {
+          this.wmMaxArea = v; this.saveSetting('watermark_max_area_occupied_int', parseInt(v) || 10); this.applyOsd(false);
+        }, false)
+        Column() {
+          this.action(() => $r('app.string.srv_wm_pick'), () => true, () => this.onPickWatermark())
+        }.padding({ top: 4, bottom: 12 })
+      }.attributeModifier(hmCard)
+    }.width('100%')
   }
 
+  // ---------- Preview chrome (drawn over the camera image) ----------
+
+  // A translucent round control over the preview. Bundled PNG glyphs are white.
   @Builder
-  toolIcon(icon: Resource, label: () => Resource, run: () => void, enabled: () => boolean = () => true) {
-    Button({ type: ButtonType.Normal }) {
-      Image(icon).width(32).height(32).objectFit(ImageFit.Contain).accessibilityLevel('no')
-    }.layoutWeight(1).constraintSize({ maxWidth: 52 }).height(48).padding(0).backgroundColor(Color.Transparent)
+  toolIcon(icon: Resource, label: () => Resource, run: () => void, enabled: () => boolean = () => true,
+    active: () => boolean = () => false) {
+    Button({ type: ButtonType.Circle }) {
+      Image(icon).width(24).height(24).objectFit(ImageFit.Contain).accessibilityLevel('no')
+    }.width(HM_ICON_BUTTON).height(HM_ICON_BUTTON).padding(0).backgroundColor(active() ? BRAND : CONTROL)
       .accessibilityText(label()).enabled(enabled()).onClick(run)
   }
 
   @Builder
-  bottomButton(label: () => ResourceStr, spokenLabel: () => Resource, run: () => void) {
-    Button(label(), { type: ButtonType.Normal }).layoutWeight(1).height(44).padding(2)
-      .fontSize(14).fontColor('#EF9513').backgroundColor('#99000000').accessibilityText(spokenLabel()).onClick(run)
+  mediaButton(icon: Resource, label: Resource, run: () => void) {
+    Button({ type: ButtonType.Circle }) {
+      SymbolGlyph(icon).fontSize(20).fontColor([INK]).accessibilityLevel('no')
+    }.width(HM_ICON_BUTTON).height(HM_ICON_BUTTON).padding(0).backgroundColor(CONTROL)
+      .accessibilityText(label).onClick(run)
+  }
+
+  // Bottom-sheet shortcut: a round glyph above a short label.
+  @Builder
+  quickAction(icon: Resource, label: () => ResourceStr, spoken: () => Resource, run: () => void,
+    active: () => boolean = () => false) {
+    Button({ type: ButtonType.Normal }) {
+      Column({ space: 6 }) {
+        Stack() {
+          SymbolGlyph(icon).fontSize(22).fontColor([INK]).accessibilityLevel('no')
+        }.width(48).height(48).borderRadius(24).backgroundColor(active() ? LIVE : CONTROL)
+        Text(label()).fontSize(12).fontColor(INK).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+      }.width('100%')
+    }.layoutWeight(1).height('auto').padding({ top: 4, bottom: 4 }).borderRadius(12)
+      .backgroundColor(Color.Transparent).accessibilityText(spoken()).onClick(run)
   }
 
   @Builder
   previewChrome() {
     Column() {
-      Row() {
-        Button('‹', { type: ButtonType.Normal }).width(44).height(48).padding(0).fontSize(28)
-          .backgroundColor(Color.Transparent).fontColor('#FFFFFF').accessibilityText($r('app.string.svc_ui_back'))
-          .onClick(() => { if (!this.onBackPress()) router.back(); })
+      Row({ space: 8 }) {
+        this.mediaButton($r('sys.symbol.arrow_left'), $r('app.string.svc_ui_back'),
+          () => { if (!this.onBackPress()) router.back(); })
         Blank().layoutWeight(1)
         this.toolIcon($r('app.media.svc_ui_switch_webcam'), () => $r('app.string.svc_ui_switch_lens'),
           () => this.selectFacing(1 - this.facingIdx), () => !this.cameraStarting && this.dualLayout === 0)
         this.toolIcon($r('app.media.svc_ui_motion_detection'), () => this.motionEnabled ? $r('app.string.srv_motion_stop') : $r('app.string.srv_motion_start'),
-          () => this.onToggleMotion(), () => !this.cameraStarting)
+          () => this.onToggleMotion(), () => !this.cameraStarting, () => this.motionEnabled)
         this.toolIcon($r('app.media.svc_ui_flash_on'), () => $r('app.string.svc_ui_torch'),
           () => this.togglePreviewTorch(), () => this.torchAvailable())
         this.toolIcon($r('app.media.svc_ui_imagesize'), () => $r('app.string.svc_ui_size_fps'), () => this.openPreference('camera'))
-        Button('⋮', { type: ButtonType.Normal }).width(44).height(48).padding(0).fontSize(24)
-          .fontColor('#FFFFFF').backgroundColor(Color.Transparent).accessibilityText($r('app.string.svc_ui_more'))
-          .onClick(() => { this.overflowOpen = true; })
-      }.width('100%').backgroundColor('#99000000')
+        this.mediaButton($r('sys.symbol.dot_grid_2x2'), $r('app.string.svc_ui_more'), () => { this.overflowOpen = true; })
+      }.width('100%').padding({ left: 16, right: 16, top: 8, bottom: 16 })
+        .linearGradient({ angle: 180, colors: [['#99000000', 0], ['#00000000', 1]] })
       if (this.motionEnabled || this.recording) {
-        Text(this.recording ? $r('app.string.srv_manual_active') : this.motionRecording ?
-          $r('app.string.srv_motion_recording') : $r('app.string.srv_motion_active'))
-          .alignSelf(ItemAlign.Start).padding(4).fontSize(14).fontColor('#FF4081').backgroundColor('#CC000000')
+        Row({ space: 6 }) {
+          Circle().width(8).height(8).fill(this.recording || this.motionRecording ? LIVE : ARMED)
+          Text(this.recording ? $r('app.string.srv_manual_active') : this.motionRecording ?
+            $r('app.string.srv_motion_recording') : $r('app.string.srv_motion_active')).fontSize(13).fontColor(INK)
+        }.alignSelf(ItemAlign.Start).margin({ left: 16 }).padding({ left: 10, right: 12, top: 5, bottom: 5 })
+          .borderRadius(14).backgroundColor(SCRIM)
       }
-      Column({ space: 6 }) {
+      Column({ space: 12 }) {
         if (!this.cameraRunning) {
+          Stack() {
+            SymbolGlyph(this.patternRunning ? $r('sys.symbol.rectangle_split_2x1') : $r('sys.symbol.camera_slash'))
+              .fontSize(28).fontColor([MUTED]).accessibilityLevel('no')
+          }.width(64).height(64).borderRadius(32).backgroundColor(CONTROL)
           Text(this.patternRunning ? $r('app.string.srv_pattern_preview') : $r('app.string.srv_no_preview'))
-            .fontColor('#FFFFFF').fontSize(16).textAlign(TextAlign.Center)
+            .fontColor(INK).fontSize(16).textAlign(TextAlign.Center)
           if (this.running && !this.patternRunning) {
-            Button(this.cameraStarting ? $r('app.string.srv_camera_starting') : $r('app.string.srv_camera_start'))
+            Button(this.cameraStarting ? $r('app.string.srv_camera_starting') : $r('app.string.srv_camera_start'),
+              { type: ButtonType.Capsule }).height(40).padding({ left: 24, right: 24 }).fontSize(16)
+              .fontWeight(FontWeight.Medium).fontColor(INK).backgroundColor(BRAND)
               .enabled(!this.cameraStarting).onClick(() => this.requestCameraStart())
           }
         }
       }.layoutWeight(1).width('100%').justifyContent(FlexAlign.Center).clip(true)
       Scroll() {
-        Column({ space: 2 }) {
-          Row({ space: 8 }) {
-            Text(this.running ? $r('app.string.srv_rtsp_active') : $r('app.string.srv_rtsp_idle'))
-              .layoutWeight(1).fontSize(15).fontColor('#FFFFFF')
-            Button(this.running ? $r('app.string.srv_stop') : $r('app.string.srv_start')).fontSize(14)
-              .backgroundColor('#CC000000').fontColor('#EF9513')
+        Column({ space: 14 }) {
+          Row({ space: 12 }) {
+            Circle().width(10).height(10).fill(this.running ? ONLINE : MUTED)
+            Column({ space: 2 }) {
+              Text($r('app.string.srv_title')).fontSize(16).fontWeight(FontWeight.Medium).fontColor(INK)
+              Text(this.running ? $r('app.string.srv_rtsp_active') : $r('app.string.srv_rtsp_idle'))
+                .fontSize(12).fontColor(MUTED)
+            }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+            Button(this.running ? $r('app.string.srv_stop') : $r('app.string.srv_start'), { type: ButtonType.Capsule })
+              .height(36).padding({ left: 16, right: 16 }).fontSize(14).fontWeight(FontWeight.Medium)
+              .fontColor(INK).backgroundColor(this.running ? CONTROL : BRAND)
               .onClick(() => { if (this.running) this.onStopServer(); else this.onStartServer(); })
-          }.width('100%').padding({ left: 8, right: 8 })
-          Text(this.rtspUrl).fontColor('#FFFFFF').fontSize(14).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-          if (this.httpRunning) {
-            Text(this.httpUrl).fontColor('#FFFFFF').fontSize(14).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-          }
-          if (this.serviceNotice !== '') { Text(this.serviceNotice).fontColor('#FFFFFF').fontSize(13).padding(4).backgroundColor('#9A352D') }
-          Row() {
-            this.bottomButton(() => this.rtmpState === 'idle' ? 'RTMP' : $r('app.string.svc_ui_rtmp_active'),
-              () => $r('app.string.srv_rtmp'), () => this.openPanel('publish'))
-            this.bottomButton(() => $r('app.string.svc_ui_connect'), () => $r('app.string.srv_addresses'), () => this.openPanel('addresses'))
-            this.bottomButton(() => $r('app.string.svc_ui_share'), () => $r('app.string.svc_ui_share'), () => this.openPanel('share'))
-            this.bottomButton(() => $r('app.string.svc_ui_clients', this.viewerTotal),
-              () => $r('app.string.srv_clients', this.viewerTotal), () => this.showViewerCounts())
           }.width('100%')
-        }.width('100%').padding({ top: 4 }).backgroundColor('#66000000')
-      }.width('100%').constraintSize({ maxWidth: 560, maxHeight: '50%' }).scrollBar(BarState.Auto)
+          Button({ type: ButtonType.Normal }) {
+            Row({ space: 10 }) {
+              SymbolGlyph($r('sys.symbol.link')).fontSize(18).fontColor([MUTED]).accessibilityLevel('no')
+              Column({ space: 2 }) {
+                Text(this.rtspUrl).fontColor(INK).fontSize(14).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                if (this.httpRunning) {
+                  Text(this.httpUrl).fontColor(MUTED).fontSize(12).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                }
+              }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+              SymbolGlyph($r('sys.symbol.square_on_square_fill')).fontSize(16).fontColor([MUTED]).accessibilityLevel('no')
+            }.width('100%').padding({ left: 12, right: 12, top: 10, bottom: 10 })
+          }.width('100%').height('auto').padding(0).borderRadius(14).backgroundColor(CONTROL)
+            .accessibilityText($r('app.string.svc_ui_tap_copy')).onClick(() => this.copyRtspAddress())
+          if (this.serviceNotice !== '') {
+            Row({ space: 8 }) {
+              SymbolGlyph($r('sys.symbol.exclamationmark_circle')).fontSize(16).fontColor([INK]).accessibilityLevel('no')
+              Text(this.serviceNotice).fontColor(INK).fontSize(13).layoutWeight(1)
+            }.width('100%').padding(10).borderRadius(14).backgroundColor('#B3E84026').alignItems(VerticalAlign.Top)
+          }
+          Row() {
+            this.quickAction($r('sys.symbol.dot_radiowaves_left_and_right'),
+              () => this.rtmpState === 'idle' ? 'RTMP' : $r('app.string.svc_ui_rtmp_active'),
+              () => $r('app.string.srv_rtmp'), () => this.openPanel('publish'), () => this.rtmpState !== 'idle')
+            this.quickAction($r('sys.symbol.link'), () => $r('app.string.svc_ui_connect'),
+              () => $r('app.string.srv_addresses'), () => this.openPanel('addresses'))
+            this.quickAction($r('sys.symbol.qrcode'), () => $r('app.string.svc_ui_share'),
+              () => $r('app.string.svc_ui_share'), () => this.openPanel('share'))
+            this.quickAction($r('sys.symbol.person_2'), () => $r('app.string.svc_ui_clients', this.viewerTotal),
+              () => $r('app.string.srv_clients', this.viewerTotal), () => this.showViewerCounts(), () => this.viewerTotal > 0)
+          }.width('100%')
+        }.width('100%').padding({ left: 16, right: 16, top: 16, bottom: 12 })
+      }.width('100%').constraintSize({ maxWidth: 560, maxHeight: '55%' }).scrollBar(BarState.Off)
+        .backgroundColor(SCRIM).borderRadius({ topLeft: 24, topRight: 24 })
     }.width('100%').height('100%').backgroundColor(this.cameraRunning ? Color.Transparent : '#000000').enabled(!this.overflowOpen)
       .accessibilityLevel(this.overflowOpen ? 'no-hide-descendants' : 'auto')
   }
 
   @Builder
+  menuItem(icon: Resource, label: Resource, run: () => void) {
+    Button({ type: ButtonType.Normal }) {
+      Row({ space: 12 }) {
+        SymbolGlyph(icon).fontSize(20).fontColor([HM_TEXT]).accessibilityLevel('no')
+        Text(label).fontSize(16).fontColor(HM_TEXT).layoutWeight(1).maxLines(2)
+      }.width('100%').padding({ left: 12, right: 12 }).constraintSize({ minHeight: 48 })
+    }.width('100%').height('auto').padding(0).borderRadius(12).backgroundColor(Color.Transparent)
+      .accessibilityText(label).onClick(run)
+  }
+
+  @Builder
   overflowMenu() {
     Stack({ alignContent: Alignment.TopEnd }) {
-      Column().width('100%').height('100%').backgroundColor('#44000000').accessibilityLevel('no')
-        .onClick(() => { this.overflowOpen = false; })
+      Column().width('100%').height('100%').backgroundColor(HM_MASK)
+        .accessibilityText($r('app.string.svc_ui_close_menu')).onClick(() => { this.overflowOpen = false; })
       Scroll() {
         Column() {
-          this.preference($r('app.string.svc_ui_close_menu'), '', () => { this.overflowOpen = false; })
-          this.preference($r('app.string.srv_capture'), '', () => this.openPanel('capture'))
-          this.preference($r('app.string.svc_ui_size_fps'), '', () => this.openPreference('camera'))
-          this.preference($r('app.string.srv_playback'), '', () => {
+          this.menuItem($r('sys.symbol.record_circle'), $r('app.string.srv_capture'), () => this.openPanel('capture'))
+          this.menuItem($r('sys.symbol.rectangle_ratio_16_to_9'), $r('app.string.svc_ui_size_fps'), () => this.openPreference('camera'))
+          this.menuItem($r('sys.symbol.play_circle'), $r('app.string.srv_playback'), () => {
             this.overflowOpen = false; router.pushUrl({ url: 'pages/Playback' });
           })
-          this.preference($r('app.string.svc_ui_diagnostics'), '', () => this.openPanel('diagnostics'))
-          this.preference($r('app.string.srv_settings'), '', () => this.openPanel('settings'))
-        }.width('100%').backgroundColor(PAPER)
-      }.width('86%').constraintSize({ maxWidth: 340, maxHeight: '100%' }).scrollBar(BarState.Auto)
+          this.menuItem($r('sys.symbol.doc_plaintext'), $r('app.string.svc_ui_diagnostics'), () => this.openPanel('diagnostics'))
+          this.menuItem($r('sys.symbol.gearshape'), $r('app.string.srv_settings'), () => this.openPanel('settings'))
+        }.width('100%').padding(4)
+      }.width(240).constraintSize({ maxWidth: '86%', maxHeight: '90%' }).margin({ top: 56, right: 16 })
+        .backgroundColor(HM_POPUP).borderRadius(20).shadow(ShadowStyle.OUTER_DEFAULT_MD).scrollBar(BarState.Off)
     }.width('100%').height('100%')
   }
 
   @Builder
   panelLayer() {
     Column() {
-      Row({ space: 8 }) {
-        Button('‹', { type: ButtonType.Normal }).fontSize(28).width(48).height(48).padding(0)
-          .fontColor('#FFFFFF').backgroundColor(Color.Transparent).accessibilityText($r('app.string.svc_ui_back'))
+      Row({ space: 12 }) {
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph($r('sys.symbol.arrow_left')).fontSize(20).fontColor([HM_TEXT]).accessibilityLevel('no')
+        }.width(HM_ICON_BUTTON).height(HM_ICON_BUTTON).padding(0).backgroundColor(HM_FILL)
+          .accessibilityText($r('app.string.svc_ui_back'))
           .onClick(() => { if (!this.onBackPress()) router.back(); })
-        Text(this.panelTitle()).fontSize(19).fontWeight(FontWeight.Medium).fontColor('#FFFFFF').layoutWeight(1)
-      }.width('100%').padding({ right: 12 }).constraintSize({ minHeight: ANDROID_TOOLBAR_HEIGHT }).backgroundColor(ANDROID_BAR)
-      if (this.panel === 'settings' && this.settingsGroup === 'root') {
-        Scroll() {
-          Column() { this.settingsHome() }.width('100%').constraintSize({ maxWidth: 720 })
-        }.width('100%').layoutWeight(1).align(Alignment.Top).scrollBar(BarState.Auto)
-      } else {
-        Scroll() {
-          Column() {
-            if (this.serviceNotice !== '') { Text(this.serviceNotice).width('100%').padding(12).fontColor(INK).backgroundColor('#87352B') }
-            if (this.panel === 'addresses') { this.addressPanel() }
-            else if (this.panel === 'share') { this.sharePanel() }
-            else if (this.panel === 'capture') { this.capturePanel() }
-            else if (this.panel === 'publish') { this.publishPanel() }
-            else if (this.panel === 'diagnostics') { this.diagnosticsPanel() }
-            else if (this.settingsGroup === 'camera') { this.videoSettings() }
-            else if (this.settingsGroup === 'encoder') { this.encoderSettings() }
-            else if (this.settingsGroup === 'overlay') { this.overlaySettings() }
-            else if (this.settingsGroup === 'network') { this.networkSettings() }
-            else if (this.settingsGroup === 'storage') { this.storageSettings() }
-            else if (this.settingsGroup === 'record') { this.recordSettings() }
-            else if (this.settingsGroup === 'audio') { this.audioSettings() }
-            else if (this.settingsGroup === 'startup') { this.startupSettings() }
-          }.width('100%').constraintSize({ maxWidth: 720 })
-        }.layoutWeight(1).width('100%').align(Alignment.Top).scrollBar(BarState.Auto)
-      }
-    }.width('100%').height('100%').backgroundColor(PAPER)
+        Text(this.panelTitle()).fontSize(20).fontWeight(FontWeight.Bold).fontColor(HM_TEXT).layoutWeight(1)
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+      }.width('100%').height(HM_TITLE_BAR_HEIGHT).padding({ left: 16, right: 16 })
+      Scroll() {
+        Column() {
+          if (this.serviceNotice !== '') {
+            Row({ space: 8 }) {
+              SymbolGlyph($r('sys.symbol.exclamationmark_circle')).fontSize(18).fontColor([HM_WARNING]).accessibilityLevel('no')
+              Text(this.serviceNotice).fontSize(14).fontColor(HM_TEXT).layoutWeight(1)
+            }.width('100%').padding(12).margin({ top: 8 }).borderRadius(16).backgroundColor(HM_WARNING_TINT)
+              .alignItems(VerticalAlign.Top)
+          }
+          if (this.panel === 'settings' && this.settingsGroup === 'root') { this.settingsHome() }
+          else if (this.panel === 'addresses') { this.addressPanel() }
+          else if (this.panel === 'share') { this.sharePanel() }
+          else if (this.panel === 'capture') { this.capturePanel() }
+          else if (this.panel === 'publish') { this.publishPanel() }
+          else if (this.panel === 'diagnostics') { this.diagnosticsPanel() }
+          else if (this.settingsGroup === 'camera') { this.videoSettings() }
+          else if (this.settingsGroup === 'encoder') { this.encoderSettings() }
+          else if (this.settingsGroup === 'overlay') { this.overlaySettings() }
+          else if (this.settingsGroup === 'network') { this.networkSettings() }
+          else if (this.settingsGroup === 'storage') { this.storageSettings() }
+          else if (this.settingsGroup === 'record') { this.recordSettings() }
+          else if (this.settingsGroup === 'audio') { this.audioSettings() }
+          else if (this.settingsGroup === 'startup') { this.startupSettings() }
+        }.width('100%').constraintSize({ maxWidth: 720 }).padding({ left: 16, right: 16, bottom: 32 })
+      }.layoutWeight(1).width('100%').align(Alignment.Top).scrollBar(BarState.Auto).edgeEffect(EdgeEffect.Spring)
+    }.width('100%').height('100%').backgroundColor(HM_BG)
+  }
+
+  buttonStyle(kind: ActionKind): AttributeModifier<ButtonAttribute> {
+    if (kind === 'emphasis') return hmPrimaryButton;
+    if (kind === 'danger') return hmDangerButton;
+    return hmSecondaryButton;
   }
 
   build() {

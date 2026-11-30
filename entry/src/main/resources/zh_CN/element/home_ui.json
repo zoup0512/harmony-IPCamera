@@ -10,6 +10,9 @@
     { "name": "home_ui_settings", "value": "设置" },
     { "name": "home_ui_scan_unavailable", "value": "此设备不支持扫码" },
     { "name": "home_ui_camera_actions", "value": "%s 的更多操作" },
-    { "name": "home_ui_play_camera", "value": "播放 %s，%s" }
+    { "name": "home_ui_play_camera", "value": "播放 %s，%s" },
+    { "name": "home_ui_local_hint", "value": "将本机作为网络摄像头" },
+    { "name": "home_ui_empty_hint", "value": "轻触 + 通过 ONVIF 发现、地址或二维码添加摄像头。" },
+    { "name": "home_ui_count", "value": "%s 个摄像头" }
   ]
 }

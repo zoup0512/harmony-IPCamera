@@ -1,0 +1,25 @@
+{
+  "color": [
+    {
+      "name": "start_window_background",
+      "value": "#000000"
+    },
+    { "name": "hm_bg", "value": "#000000" },
+    { "name": "hm_card", "value": "#202224" },
+    { "name": "hm_text", "value": "#E5FFFFFF" },
+    { "name": "hm_text_secondary", "value": "#99FFFFFF" },
+    { "name": "hm_text_tertiary", "value": "#66FFFFFF" },
+    { "name": "hm_divider", "value": "#1AFFFFFF" },
+    { "name": "hm_fill", "value": "#19FFFFFF" },
+    { "name": "hm_brand", "value": "#317AF7" },
+    { "name": "hm_brand_tint", "value": "#33317AF7" },
+    { "name": "hm_on_brand", "value": "#FFFFFF" },
+    { "name": "hm_danger", "value": "#D94838" },
+    { "name": "hm_danger_tint", "value": "#33D94838" },
+    { "name": "hm_success", "value": "#5BA854" },
+    { "name": "hm_warning_tint", "value": "#33DB6B42" },
+    { "name": "hm_warning", "value": "#DB6B42" },
+    { "name": "hm_mask", "value": "#66000000" },
+    { "name": "hm_popup", "value": "#2E3033" }
+  ]
+}

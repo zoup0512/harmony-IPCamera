@@ -1,7 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { media } from '@kit.MediaKit';
-import { ANDROID_BG, ANDROID_BAR, ANDROID_TEXT, ANDROID_SECONDARY, ANDROID_DIVIDER, ANDROID_ACCENT, ANDROID_TOOLBAR_HEIGHT } from '../components/AndroidTheme';
+import { HM_BG, HM_BRAND, HM_BRAND_TINT, HM_CARD, HM_FILL, HM_ICON_BUTTON, HM_MEDIA_BG, HM_MEDIA_BRAND, HM_MEDIA_CONTROL, HM_MEDIA_SECONDARY, HM_MEDIA_TEXT, HM_ON_BRAND, HM_TEXT, HM_TEXT_SECONDARY, HM_TEXT_TERTIARY, HM_TITLE_BAR_HEIGHT } from '../components/HarmonyTheme';
 import streaming from 'libstreaming.so';
 import { exportRecording, RecordingExportResult } from '../util/RecordingExport';
 
@@ -211,93 +211,134 @@ struct Playback {
           if (this.pending) this.play(this.pending);
         })
         .onDestroy(() => { this.surfaceId = ''; this.stop(); })
-        .width('100%').height('100%').backgroundColor('#000000')
+        .width('100%').height('100%').backgroundColor(HM_MEDIA_BG)
       Column() {
-        if (this.controlsVisible) {
-          Row() {
-            Button('‹').width(48).height(48).fontSize(30).fontColor(ANDROID_TEXT).backgroundColor(Color.Transparent)
-              .accessibilityText(getContext(this).resourceManager.getStringSync($r('app.string.view_ui_back').id)).onClick(() => this.toolbarBack())
-            Column() {
-              Text(this.listVisible ? $r('app.string.view_ui_local') : $r('app.string.arc_title')).fontSize(18).fontColor(ANDROID_TEXT)
-              if (this.playingName) {
-                Text(this.playingName).fontSize(13).fontColor(ANDROID_SECONDARY).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-              }
-            }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-            if (!this.listVisible) { this.action($r('app.string.view_ui_list'), () => this.showList()) }
-            else { this.action($r('app.string.viewer_archives'), () => this.openRemote()) }
-          }.width('100%').height(ANDROID_TOOLBAR_HEIGHT).backgroundColor(ANDROID_BAR)
-        }
+        if (this.controlsVisible) { this.titleBar() }
         if (this.listVisible) { this.library() }
         else {
           Column() {
             if (this.playerState === 'loading' || this.playerState === 'initialized') {
-              LoadingProgress().width(36).height(36).color(ANDROID_ACCENT)
+              LoadingProgress().width(40).height(40).color(HM_MEDIA_TEXT)
             }
           }.width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
             .onClick(() => this.tapVideo())
           if (this.controlsVisible) { this.transport() }
         }
-      }.width('100%').height('100%')
-    }.width('100%').height('100%').backgroundColor('#000000')
+      }.width('100%').height('100%').backgroundColor(this.listVisible ? HM_BG : Color.Transparent)
+    }.width('100%').height('100%').backgroundColor(HM_MEDIA_BG)
+  }
+
+  // Over the video the bar is light-on-dark; over the recordings list it follows the system theme.
+  @Builder
+  titleBar() {
+    Row({ space: 12 }) {
+      Button({ type: ButtonType.Circle }) {
+        SymbolGlyph($r('sys.symbol.arrow_left')).fontSize(20)
+          .fontColor([this.listVisible ? HM_TEXT : HM_MEDIA_TEXT]).accessibilityLevel('no')
+      }.width(HM_ICON_BUTTON).height(HM_ICON_BUTTON).backgroundColor(this.listVisible ? HM_FILL : HM_MEDIA_CONTROL)
+        .accessibilityText(getContext(this).resourceManager.getStringSync($r('app.string.view_ui_back').id)).onClick(() => this.toolbarBack())
+      Column({ space: 2 }) {
+        Text(this.listVisible ? $r('app.string.view_ui_local') : $r('app.string.arc_title')).fontSize(20)
+          .fontWeight(FontWeight.Bold).fontColor(this.listVisible ? HM_TEXT : HM_MEDIA_TEXT)
+        if (this.playingName) {
+          Text(this.playingName).fontSize(12).fontColor(this.listVisible ? HM_TEXT_SECONDARY : HM_MEDIA_SECONDARY)
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+      }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+      if (!this.listVisible) { this.action($r('app.string.view_ui_list'), () => this.showList()) }
+      else { this.action($r('app.string.viewer_archives'), () => this.openRemote()) }
+    }.width('100%').height(HM_TITLE_BAR_HEIGHT).padding({ left: 16, right: 16 })
+      .linearGradient({ angle: 180, colors: this.listVisible ? [['#00000000', 0], ['#00000000', 1]] :
+        [['#99000000', 0], ['#00000000', 1]] })
   }
 
   @Builder
   action(label: ResourceStr, click: () => void) {
-    Button(label).height(44).fontSize(14).backgroundColor(Color.Transparent).fontColor(ANDROID_TEXT).onClick(click)
+    Button(label, { type: ButtonType.Capsule }).height(36).padding({ left: 14, right: 14 }).fontSize(14)
+      .fontWeight(FontWeight.Medium).fontColor(this.listVisible ? HM_BRAND : HM_MEDIA_TEXT)
+      .backgroundColor(this.listVisible ? HM_FILL : HM_MEDIA_CONTROL).onClick(click)
   }
 
   @Builder
   transport() {
-    Column() {
-      if (this.message) { Text(this.message).fontSize(13).fontColor(ANDROID_TEXT) }
+    Column({ space: 12 }) {
+      if (this.message) { Text(this.message).fontSize(13).fontColor(HM_MEDIA_TEXT).width('100%') }
       if (this.duration > 0) {
-        Row({ space: 6 }) {
-          Text(timeLabel(this.elapsedMs)).fontSize(12).fontColor(ANDROID_TEXT)
-          Slider({ value: this.elapsedMs, min: 0, max: this.duration, step: 1 }).layoutWeight(1).selectedColor(ANDROID_ACCENT)
+        Row({ space: 8 }) {
+          Text(timeLabel(this.elapsedMs)).fontSize(12).fontColor(HM_MEDIA_SECONDARY)
+          Slider({ value: this.elapsedMs, min: 0, max: this.duration, step: 1 }).layoutWeight(1)
+            .selectedColor(HM_MEDIA_TEXT).trackColor(HM_MEDIA_CONTROL).blockColor(HM_MEDIA_TEXT)
             .enabled(this.playerState === 'playing' || this.playerState === 'paused')
             .onChange((v: number, mode: SliderChangeMode) => this.seek(v, mode))
-          Text(timeLabel(this.duration)).fontSize(12).fontColor(ANDROID_TEXT)
+          Text(timeLabel(this.duration)).fontSize(12).fontColor(HM_MEDIA_SECONDARY)
         }.width('100%')
       }
-      Row({ space: 12 }) {
-        Button(this.playerState === 'playing' ? $r('app.string.arc_pause') : $r('app.string.arc_play'))
-          .fontColor(ANDROID_BAR).backgroundColor(ANDROID_ACCENT).enabled(this.playerState === 'playing' || this.playerState === 'paused')
+      Row({ space: 24 }) {
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph(this.playerState === 'playing' ? $r('sys.symbol.pause_fill') : $r('sys.symbol.play_fill'))
+            .fontSize(24).fontColor([HM_MEDIA_TEXT]).accessibilityLevel('no')
+        }.width(56).height(56).backgroundColor(HM_MEDIA_BRAND)
+          .accessibilityText(this.playerState === 'playing' ? $r('app.string.arc_pause') : $r('app.string.arc_play'))
+          .enabled(this.playerState === 'playing' || this.playerState === 'paused')
           .onClick(() => this.toggle())
-        this.action($r('app.string.arc_stop'), () => this.stop())
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph($r('sys.symbol.stop_circle')).fontSize(24).fontColor([HM_MEDIA_TEXT]).accessibilityLevel('no')
+        }.width(48).height(48).backgroundColor(HM_MEDIA_CONTROL).accessibilityText($r('app.string.arc_stop'))
+          .onClick(() => this.stop())
       }
-    }.width('100%').padding(12).backgroundColor('#D9212121')
+    }.width('100%').padding({ left: 16, right: 16, top: 24, bottom: 16 })
+      .linearGradient({ angle: 0, colors: [['#B3000000', 0], ['#00000000', 1]] })
   }
 
   @Builder
   library() {
     Column() {
       Row() {
-        Text($r('app.string.arc_count', this.archives.length)).fontColor(ANDROID_SECONDARY).layoutWeight(1)
-        this.action($r('app.string.arc_refresh'), () => this.refreshList())
-      }.padding({ left: 16, right: 8 }).width('100%')
-      if (this.message) { Text(this.message).fontSize(13).fontColor(ANDROID_TEXT).padding(8) }
-      if (!this.archives.length) {
-        Text($r('app.string.view_ui_empty_local')).fontColor(ANDROID_SECONDARY).padding(20)
+        Text($r('app.string.arc_count', this.archives.length)).fontSize(14).fontColor(HM_TEXT_SECONDARY).layoutWeight(1)
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph($r('sys.symbol.arrow_clockwise')).fontSize(18).fontColor([HM_TEXT]).accessibilityLevel('no')
+        }.width(HM_ICON_BUTTON).height(HM_ICON_BUTTON).backgroundColor(HM_FILL)
+          .accessibilityText($r('app.string.arc_refresh')).onClick(() => this.refreshList())
+      }.padding({ left: 28, right: 16, top: 4, bottom: 8 }).width('100%')
+      if (this.message) {
+        Text(this.message).fontSize(14).fontColor(HM_TEXT).width('100%').padding(12).margin({ left: 16, right: 16, bottom: 8 })
+          .borderRadius(16).backgroundColor(HM_CARD)
       }
-      List() {
+      if (!this.archives.length) {
+        Column({ space: 12 }) {
+          SymbolGlyph($r('sys.symbol.video')).fontSize(40).fontColor([HM_TEXT_TERTIARY]).accessibilityLevel('no')
+          Text($r('app.string.view_ui_empty_local')).fontSize(14).fontColor(HM_TEXT_SECONDARY).textAlign(TextAlign.Center)
+        }.width('100%').padding(48)
+      }
+      List({ space: 12 }) {
         ForEach(this.archives, (item: ArchiveItem) => {
           ListItem() {
-            Row({ space: 6 }) {
+            Row({ space: 12 }) {
+              Stack() {
+                SymbolGlyph($r('sys.symbol.video_fill')).fontSize(20)
+                  .fontColor([this.playingName === item.name ? HM_ON_BRAND : HM_BRAND]).accessibilityLevel('no')
+              }.width(40).height(40).borderRadius(12)
+                .backgroundColor(this.playingName === item.name ? HM_BRAND : HM_BRAND_TINT)
               Column({ space: 4 }) {
-                Text(item.name).fontSize(15).fontColor(this.playingName === item.name ? ANDROID_ACCENT : ANDROID_TEXT)
-                  .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-                Text(`${(item.size / 1048576).toFixed(1)} MB`).fontSize(12).fontColor(ANDROID_SECONDARY)
+                Text(item.name).fontSize(16).fontWeight(FontWeight.Medium)
+                  .fontColor(this.playingName === item.name ? HM_BRAND : HM_TEXT)
+                  .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis }).wordBreak(WordBreak.BREAK_ALL)
+                Text(`${(item.size / 1048576).toFixed(1)} MB`).fontSize(12).fontColor(HM_TEXT_SECONDARY)
               }.layoutWeight(1).alignItems(HorizontalAlign.Start)
               Button(this.playingName === item.name ? (this.playerState === 'playing' ? $r('app.string.arc_playing') :
-                $r('app.string.view_ui_current')) : $r('app.string.arc_play')).fontSize(12).height(40)
-                .fontColor(ANDROID_ACCENT).backgroundColor(Color.Transparent).enabled(item.size > 0)
+                $r('app.string.view_ui_current')) : $r('app.string.arc_play'), { type: ButtonType.Capsule })
+                .height(32).padding({ left: 12, right: 12 }).fontSize(14).fontWeight(FontWeight.Medium)
+                .fontColor(HM_BRAND).backgroundColor(HM_FILL).enabled(item.size > 0)
                 .onClick(() => this.chooseFile(item))
-              Button($r('app.string.arc_export')).fontSize(12).height(40).fontColor(ANDROID_TEXT).backgroundColor(Color.Transparent)
+              Button({ type: ButtonType.Circle }) {
+                SymbolGlyph($r('sys.symbol.square_and_arrow_down')).fontSize(18).fontColor([HM_TEXT]).accessibilityLevel('no')
+              }.width(32).height(32).backgroundColor(HM_FILL).accessibilityText($r('app.string.arc_export'))
                 .enabled(!this.exporting && item.size > 0).onClick(() => this.saveArchive(item))
-            }.width('100%').padding(10)
+            }.width('100%').padding(12).borderRadius(20).backgroundColor(HM_CARD)
           }
         }, (item: ArchiveItem) => item.name + ':' + item.size)
-      }.width('100%').layoutWeight(1).divider({ strokeWidth: 1, color: ANDROID_DIVIDER })
-    }.width('100%').layoutWeight(1).backgroundColor(ANDROID_BG)
+      }.width('100%').layoutWeight(1).padding({ left: 16, right: 16 }).contentEndOffset(16)
+        .edgeEffect(EdgeEffect.Spring)
+    }.width('100%').layoutWeight(1)
   }
 }

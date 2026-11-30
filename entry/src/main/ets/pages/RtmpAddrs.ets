@@ -4,8 +4,8 @@ import { promptAction } from '@kit.ArkUI';
 import { RtmpConfig, RtmpProfile, readProfiles, makeProfile, endpointLabel, editAddress, editKey,
   saveProfile, selectProfile, deleteProfile } from '../util/RtmpProfiles';
 
-import { ANDROID_ACCENT, ANDROID_BG, ANDROID_BAR, ANDROID_DIVIDER, ANDROID_SECONDARY, ANDROID_TEXT, ANDROID_TOOLBAR_HEIGHT } from '../components/AndroidTheme';
-import { MgrAction, MgrIcon, MgrMore, MgrToolbar } from '../components/MgrToolbar';
+import { HM_BG, HM_BRAND, HM_CARD, HM_FILL, HM_ON_BRAND, HM_POPUP, HM_TEXT, HM_TEXT_SECONDARY, HM_TEXT_TERTIARY, HM_TITLE_BAR_HEIGHT, hmInput, hmPrimaryButton, hmSecondaryButton } from '../components/HarmonyTheme';
+import { MgrIcon, MgrMore, MgrToolbar } from '../components/MgrToolbar';
 
 interface AddressRow {
   id: string;
@@ -194,59 +194,59 @@ struct RtmpAddrs {
   }
 
   build() {
-    WithTheme({ colorMode: ThemeColorMode.DARK }) {
-      Column() {
-        if (this.searching) {
-          Row() {
-            MgrIcon({ label: $r('app.string.mgr_ui_back'), action: () => { this.query = ''; this.searching = false; } })
-            Search({ value: this.query, placeholder: $r('app.string.mgr_ui_search') }).layoutWeight(1)
-              .defaultFocus(true).onChange((value: string) => { this.query = value; })
-          }.width('100%').height(ANDROID_TOOLBAR_HEIGHT).padding(4).backgroundColor(ANDROID_BAR)
-        } else {
-          MgrToolbar({ title: $r('app.string.pub_title') }) {
-            MgrIcon({ icon: $r('sys.symbol.magnifyingglass'), label: $r('app.string.mgr_ui_search'),
-              enabledAction: this.ready, action: () => { this.searching = true; } })
-          }
+    Column() {
+      if (this.searching) {
+        Row({ space: 12 }) {
+          MgrIcon({ label: $r('app.string.mgr_ui_back'), action: () => { this.query = ''; this.searching = false; } })
+          Search({ value: this.query, placeholder: $r('app.string.mgr_ui_search') }).layoutWeight(1).height(40)
+            .backgroundColor(HM_FILL).defaultFocus(true).onChange((value: string) => { this.query = value; })
+        }.width('100%').height(HM_TITLE_BAR_HEIGHT).padding({ left: 16, right: 16 }).backgroundColor(HM_BG)
+      } else {
+        MgrToolbar({ title: $r('app.string.pub_title') }) {
+          MgrIcon({ icon: $r('sys.symbol.magnifyingglass'), label: $r('app.string.mgr_ui_search'),
+            enabledAction: this.ready, action: () => { this.searching = true; } })
         }
-        Stack({ alignContent: Alignment.Center }) {
-          if (!this.ready || this.visibleRows().length === 0) {
-            Text(!this.ready ? $r('app.string.pub_unavailable') :
-              (this.rows.length ? $r('app.string.mgr_ui_no_matches') : $r('app.string.pub_empty')))
-              .fontSize(18).fontColor(ANDROID_SECONDARY).textAlign(TextAlign.Center).margin(20)
-          } else {
-            List() {
-              ForEach(this.visibleRows(), (row: AddressRow) => {
-                ListItem() {
-                  Row({ space: 12 }) {
-                    Radio({ group: 'profiles', value: row.id }).checked(row.selected).width(20).height(20)
-                      .radioStyle({ checkedBackgroundColor: ANDROID_ACCENT, uncheckedBorderColor: ANDROID_SECONDARY })
-                      .hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
-                    Column({ space: 2 }) {
-                      Text(row.name).fontSize(16).fontColor(ANDROID_TEXT)
-                      Text(row.endpoint).fontSize(14).fontColor(ANDROID_SECONDARY)
-                    }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-                    MgrMore() { this.profileMenu(row.index) }
-                  }.constraintSize({ minHeight: 64 }).width('100%').padding({ left: 16, right: 4, top: 4, bottom: 4 })
-                  .onClick(() => this.select(row.index)).accessibilityDescription(row.selected ? $r('app.string.pub_selected') : $r('app.string.pub_use'))
-                  .bindContextMenu(this.profileMenu(row.index), ResponseType.LongPress)
-                }
-              }, (row: AddressRow) => row.id)
-            }.width('100%').height('100%').contentEndOffset(82).divider({ strokeWidth: 1, color: ANDROID_DIVIDER })
-          }
-          if (this.ready) {
-            Button({ type: ButtonType.Circle }) {
-              SymbolGlyph($r('sys.symbol.plus')).fontSize(24).fontColor([ANDROID_TEXT])
-            }.width(56).height(56).backgroundColor(ANDROID_ACCENT).align(Alignment.BottomEnd)
-            .margin({ right: 10, bottom: 18 }).accessibilityText($r('app.string.pub_add'))
-            .onClick(() => { this.clearEditor(); this.editorOpen = true; })
-          }
-        }.layoutWeight(1).width('100%')
-        Text(this.currentLabel).width('100%').fontSize(12).fontColor(ANDROID_SECONDARY)
-          .padding({ left: 16, right: 16, top: 4, bottom: 4 })
-      }.width('100%').height('100%').backgroundColor(ANDROID_BG)
-      .bindSheet($$this.editorOpen, this.editor(), { preferType: SheetType.CENTER, height: SheetSize.FIT_CONTENT,
-        showClose: false, dragBar: false, backgroundColor: ANDROID_BG, onDisappear: () => this.clearEditor() })
-    }
+      }
+      Stack({ alignContent: Alignment.Center }) {
+        if (!this.ready || this.visibleRows().length === 0) {
+          Text(!this.ready ? $r('app.string.pub_unavailable') :
+            (this.rows.length ? $r('app.string.mgr_ui_no_matches') : $r('app.string.pub_empty')))
+            .fontSize(18).fontColor(HM_TEXT_SECONDARY).textAlign(TextAlign.Center).margin(20)
+        } else {
+          List({ space: 12 }) {
+            ForEach(this.visibleRows(), (row: AddressRow) => {
+              ListItem() {
+                Row({ space: 12 }) {
+                  Radio({ group: 'profiles', value: row.id }).checked(row.selected).width(20).height(20)
+                    .radioStyle({ checkedBackgroundColor: HM_BRAND, uncheckedBorderColor: HM_TEXT_TERTIARY })
+                    .hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
+                  Column({ space: 4 }) {
+                    Text(row.name).fontSize(16).fontWeight(FontWeight.Medium).fontColor(row.selected ? HM_BRAND : HM_TEXT)
+                    Text(row.endpoint).fontSize(12).fontColor(HM_TEXT_SECONDARY)
+                  }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+                  MgrMore() { this.profileMenu(row.index) }
+                }.constraintSize({ minHeight: 64 }).width('100%').padding({ left: 16, right: 12, top: 8, bottom: 8 })
+                .borderRadius(20).backgroundColor(HM_CARD)
+                .onClick(() => this.select(row.index)).accessibilityDescription(row.selected ? $r('app.string.pub_selected') : $r('app.string.pub_use'))
+                .bindContextMenu(this.profileMenu(row.index), ResponseType.LongPress)
+              }
+            }, (row: AddressRow) => row.id)
+          }.width('100%').height('100%').padding({ left: 16, right: 16 }).contentStartOffset(8).contentEndOffset(82)
+            .edgeEffect(EdgeEffect.Spring)
+        }
+        if (this.ready) {
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.plus')).fontSize(24).fontColor([HM_ON_BRAND])
+          }.width(56).height(56).backgroundColor(HM_BRAND).shadow(ShadowStyle.OUTER_DEFAULT_MD).align(Alignment.BottomEnd)
+          .margin({ right: 10, bottom: 18 }).accessibilityText($r('app.string.pub_add'))
+          .onClick(() => { this.clearEditor(); this.editorOpen = true; })
+        }
+      }.layoutWeight(1).width('100%')
+      Text(this.currentLabel).width('100%').fontSize(12).fontColor(HM_TEXT_SECONDARY)
+        .padding({ left: 16, right: 16, top: 4, bottom: 4 })
+    }.width('100%').height('100%').backgroundColor(HM_BG)
+    .bindSheet($$this.editorOpen, this.editor(), { preferType: SheetType.CENTER, height: SheetSize.FIT_CONTENT,
+      showClose: false, dragBar: false, backgroundColor: HM_POPUP, onDisappear: () => this.clearEditor() })
   }
 
   @Builder profileMenu(index: number) {
@@ -258,23 +258,26 @@ struct RtmpAddrs {
   }
 
   @Builder editor() {
-    Column({ space: 8 }) {
+    Column({ space: 12 }) {
       Text(this.renameOnly ? $r('app.string.mgr_ui_rename') : this.editing === -1 ? $r('app.string.pub_new_profile') : $r('app.string.pub_edit_profile'))
-        .fontSize(20).fontWeight(FontWeight.Medium).fontColor(ANDROID_TEXT)
-      TextInput({ text: this.name, placeholder: $r('app.string.pub_name') }).onChange((v: string) => { this.name = v; })
+        .fontSize(20).fontWeight(FontWeight.Bold).fontColor(HM_TEXT).margin({ bottom: 4 })
+      TextInput({ text: this.name, placeholder: $r('app.string.pub_name') }).attributeModifier(hmInput)
+        .onChange((v: string) => { this.name = v; })
       if (!this.renameOnly) {
-        TextInput({ text: this.address, placeholder: $r('app.string.pub_address') })
+        TextInput({ text: this.address, placeholder: $r('app.string.pub_address') }).attributeModifier(hmInput)
           .type(InputType.Password).showPasswordIcon(false).enableAutoFill(false).copyOption(CopyOptions.None)
           .onChange((v: string) => { this.address = v; })
-        TextInput({ text: this.keyInput, placeholder: $r('app.string.pub_key') })
+        TextInput({ text: this.keyInput, placeholder: $r('app.string.pub_key') }).attributeModifier(hmInput)
           .type(InputType.Password).showPasswordIcon(false).enableAutoFill(false).copyOption(CopyOptions.None)
           .onChange((v: string) => { this.keyInput = v; })
-        Text($r('app.string.pub_privacy')).fontSize(12).fontColor(ANDROID_SECONDARY)
+        Text($r('app.string.pub_privacy')).fontSize(12).fontColor(HM_TEXT_TERTIARY).padding({ left: 12, right: 12 })
       }
-      Row() {
-        MgrAction({ label: $r('app.string.pub_cancel'), action: () => this.clearEditor() })
-        MgrAction({ label: this.editing === -1 ? $r('app.string.pub_add') : $r('app.string.pub_save_changes'), action: () => this.save() })
-      }.width('100%').justifyContent(FlexAlign.End)
-    }.width('100%').alignItems(HorizontalAlign.Start).padding(16).backgroundColor(ANDROID_BG)
+      Row({ space: 12 }) {
+        Button($r('app.string.pub_cancel')).attributeModifier(hmSecondaryButton).layoutWeight(1)
+          .onClick(() => this.clearEditor())
+        Button(this.editing === -1 ? $r('app.string.pub_add') : $r('app.string.pub_save_changes'))
+          .attributeModifier(hmPrimaryButton).layoutWeight(1).onClick(() => this.save())
+      }.width('100%').margin({ top: 8 })
+    }.width('100%').alignItems(HorizontalAlign.Start).padding(24).backgroundColor(HM_POPUP)
   }
 }

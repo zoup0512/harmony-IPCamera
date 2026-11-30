@@ -106,6 +106,19 @@
     },
     { "name": "svc_ui_exit_title", "value": "Server" },
     { "name": "svc_ui_exit_prompt", "value": "Are you sure to exit?" },
-    { "name": "svc_ui_exit", "value": "Exit" }
+    { "name": "svc_ui_exit", "value": "Exit" },
+    { "name": "svc_ui_recording", "value": "Recording" },
+    { "name": "svc_ui_web", "value": "Web console" },
+    { "name": "svc_ui_tap_copy", "value": "Tap to copy the address without the password" },
+    { "name": "svc_ui_tile_camera", "value": "Camera" },
+    { "name": "svc_ui_tile_mic", "value": "Microphone" },
+    { "name": "svc_ui_tile_record", "value": "Record" },
+    { "name": "svc_ui_tile_motion", "value": "Motion detection" },
+    { "name": "svc_ui_on", "value": "On" },
+    { "name": "svc_ui_off", "value": "Off" },
+    { "name": "svc_ui_osd_text", "value": "Text overlay" },
+    { "name": "svc_ui_osd_content", "value": "Overlay content" },
+    { "name": "svc_ui_osd_watermark", "value": "Image watermark" },
+    { "name": "svc_ui_legacy", "value": "Legacy media URLs" }
   ]
 }

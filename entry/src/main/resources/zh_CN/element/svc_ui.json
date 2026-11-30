@@ -106,6 +106,19 @@
     },
     { "name": "svc_ui_exit_title", "value": "服务器" },
     { "name": "svc_ui_exit_prompt", "value": "退出后实时视频将关闭，您确定退出吗？" },
-    { "name": "svc_ui_exit", "value": "退出" }
+    { "name": "svc_ui_exit", "value": "退出" },
+    { "name": "svc_ui_recording", "value": "录像" },
+    { "name": "svc_ui_web", "value": "网页控制台" },
+    { "name": "svc_ui_tap_copy", "value": "轻触复制地址（不含密码）" },
+    { "name": "svc_ui_tile_camera", "value": "相机" },
+    { "name": "svc_ui_tile_mic", "value": "麦克风" },
+    { "name": "svc_ui_tile_record", "value": "录像" },
+    { "name": "svc_ui_tile_motion", "value": "移动侦测" },
+    { "name": "svc_ui_on", "value": "已开启" },
+    { "name": "svc_ui_off", "value": "已关闭" },
+    { "name": "svc_ui_osd_text", "value": "文字叠加" },
+    { "name": "svc_ui_osd_content", "value": "叠加内容" },
+    { "name": "svc_ui_osd_watermark", "value": "图片水印" },
+    { "name": "svc_ui_legacy", "value": "旧版媒体地址" }
   ]
 }
