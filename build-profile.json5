@@ -5,13 +5,13 @@
         "name": "default",
         "type": "HarmonyOS",
         "material": {
-          "certpath": "C:\\Users\\24790\\.ohos\\config\\default_harmony-IPCamera_f8WBZrKl55Fl0OupqHv36Nx9cVaqa34lU9LTTxUtTdA=.cer",
+          "certpath": "C:\\Users\\vyron\\.ohos\\config\\default_harmony-IPCamera_juZHpj5wYLGXKmjMuVcxXdOJ2NDoFXKRBpPQzVEPGm4=.cer",
           "keyAlias": "debugKey",
-          "keyPassword": "0000001BD6F7CBB52A244C68298977EF52EE8622975454E30884F60DAA4B0B44FB0E540342849B8E8BF510",
-          "profile": "C:\\Users\\24790\\.ohos\\config\\default_harmony-IPCamera_f8WBZrKl55Fl0OupqHv36Nx9cVaqa34lU9LTTxUtTdA=.p7b",
+          "keyPassword": "0000001B0EB5F4CD39E6682274EC000BBFAB93C8297B0563074485413B45A4A3FE237C54D279CF64F23EFD",
+          "profile": "C:\\Users\\vyron\\.ohos\\config\\default_harmony-IPCamera_juZHpj5wYLGXKmjMuVcxXdOJ2NDoFXKRBpPQzVEPGm4=.p7b",
           "signAlg": "SHA256withECDSA",
-          "storeFile": "C:\\Users\\24790\\.ohos\\config\\default_harmony-IPCamera_f8WBZrKl55Fl0OupqHv36Nx9cVaqa34lU9LTTxUtTdA=.p12",
-          "storePassword": "0000001B9BAA12CCECBEAB6BCADF8C64298D5E0A21E283B6FEFF5B7C3B53B8B4A5271A5DD05175CC1AB626"
+          "storeFile": "C:\\Users\\vyron\\.ohos\\config\\default_harmony-IPCamera_juZHpj5wYLGXKmjMuVcxXdOJ2NDoFXKRBpPQzVEPGm4=.p12",
+          "storePassword": "0000001BE2EB506D5789E56C33FF2C7FCA846CEB0DA9EE9095C081420C683AA230CE433F1C5BF0E6E85E7D"
         }
       }
     ],
