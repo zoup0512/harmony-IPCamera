@@ -467,7 +467,10 @@ struct Player {
     const dest = this.avPending, gen = this.epoch, surface = this.surfaceId, format = this.systemFormat;
     if (!dest || !surface || !this.active) return;
     this.avPending = undefined;
-    const error = (): void => this.fail(gen, this.text('system_error', '{0} 播放失败，请检查流格式、网络和系统解码能力', format));
+    const error = (e?: BusinessError): void => {
+      console.error(`hs-av-error format=${format} code=${e && e.code !== undefined ? e.code : '?'} msg=${e && e.message ? e.message : '?'}`);
+      this.fail(gen, this.text('system_error', '{0} 播放失败，请检查流格式、网络和系统解码能力', format));
+    };
     this.avWork = this.avWork.then(async () => {
       if (gen !== this.epoch) return;
       try {
@@ -484,11 +487,13 @@ struct Player {
             if (state === 'initialized') {
               player.surfaceId = surface;
               this.decoderSurface = surface;
-              player.prepare().catch(error);
+              const prepareResult = player.prepare() as Promise<void> | undefined;
+              if (prepareResult) prepareResult.catch((e: BusinessError) => error(e));
             } else if (state === 'prepared') {
               player.setVolume(0);
               this.audioState = 0;
-              player.play().catch(error);
+              const playResult = player.play() as Promise<void> | undefined;
+              if (playResult) playResult.catch((e: BusinessError) => error(e));
             } else if (state === 'playing') {
               this.avPlaying = true;
               this.status = this.text('playing', '正在播放 · ') + format;
@@ -500,7 +505,8 @@ struct Player {
           } catch (_) { error(); }
         });
         // Do not serialize release behind an unresponsive network operation.
-        const source = media.createMediaSourceWithUrl(dest.address);
+        const sourceHeaders: Record<string, string> = {};
+        const source = media.createMediaSourceWithUrl(dest.address, sourceHeaders);
         if (format === 'HTTP-FLV' && dest.token) {
           this.flv = new LiveFlvLoader(dest, (code: number) => {
             if (code === 401 || code === 403) this.fail(gen, this.text('http_auth', 'HTTP {0}：鉴权失败', String(code)));
@@ -509,8 +515,12 @@ struct Player {
           });
           source.setMediaResourceLoaderDelegate(this.flv);
         }
-        player.setMediaSource(source).catch(error);
-      } catch (_) { error(); }
+        const setResult = player.setMediaSource(source) as Promise<void> | undefined;
+        if (setResult) setResult.catch((e: BusinessError) => error(e));
+      } catch (e) {
+        console.error(`hs-av-catch ${(e as BusinessError).message}`);
+        error();
+      }
     });
   }
 
