@@ -94,7 +94,7 @@ def exercise(s, p):
                 assert b'createStream' in message(c)[2]; c.sendall(wire(cmd('_result',2,num(1)),chunk=128))
                 typ,sid,body = message(c); assert (typ,sid) == (20,1) and b'synthetic-key' in body
                 c.sendall(wire(cmd('onStatus',0,info('NetStream.Publish.Start')),sid=1,chunk=128))
-                for expected in (18,9,9,8,8):
+                for expected in (18,9,9,18,8,8):
                     typ, sid, body = message(c); assert (typ,sid) == (expected,1) and body
                 while c.recv(4096): pass
 

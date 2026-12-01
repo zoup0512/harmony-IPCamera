@@ -1,2 +1,7 @@
 推流地址（服务器） rtmp://124.220.35.87/live/
 推流密钥（串流密钥） livestream?secret=e15b0de25a9440c1b732609960c61e3e
+
+推流地址（服务器） rtmps://live.razor123.site:1936/live/
+推流密钥（串流密钥） livestream?secret=e15b0de25a9440c1b732609960c61e3e
+
+（验证：RTMPS 必须显式端口 1936，即 rtmps://live.razor123.site:1936/live/；不带端口的 443 为 HTTPS，不能推流。）

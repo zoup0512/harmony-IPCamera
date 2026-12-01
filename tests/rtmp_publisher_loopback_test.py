@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Linux/WSL: python3 tests/rtmp_publisher_loopback_test.py [--client <fixture>]. Loopback only."""
 import argparse
+import io
 import os
 from pathlib import Path
 import select
@@ -48,14 +49,89 @@ def exact(sock, n):
     return bytes(data)
 
 
-def message(sock):  # client uses full headers; outgoing messages here all fit a chunk
+def message(sock, with_timestamp=False):  # fixture messages fit in a single chunk
     hdr = exact(sock, 12)
     assert hdr[0] >> 6 == 0
-    return hdr[7], int.from_bytes(hdr[8:12], 'little'), exact(sock, int.from_bytes(hdr[4:7], 'big'))
+    stamp = int.from_bytes(hdr[1:4], 'big')
+    if stamp == 0xffffff:
+        stamp = int.from_bytes(exact(sock, 4), 'big')
+    msg = hdr[7], int.from_bytes(hdr[8:12], 'little'), exact(sock, int.from_bytes(hdr[4:7], 'big'))
+    return (*msg, stamp) if with_timestamp else msg
 
 
 def quiet(sock):
     assert not select.select([sock], [], [], 0.035)[0], 'client advanced before correct confirmation'
+
+
+def metadata(body):
+    data = io.BytesIO(body)
+    prefix = text('@setDataFrame') + text('onMetaData') + b'\x08'
+    assert data.read(len(prefix)) == prefix
+    count = int.from_bytes(data.read(4), 'big')
+
+    def string():
+        length = struct.unpack('>H', data.read(2))[0]
+        return data.read(length).decode()
+
+    fields = {}
+    for _ in range(count):
+        key = string()
+        kind = data.read(1)
+        assert key and key not in fields
+        if kind == b'\0':
+            fields[key] = struct.unpack('>d', data.read(8))[0]
+        elif kind == b'\x01':
+            fields[key] = bool(struct.unpack('B', data.read(1))[0])
+        else:
+            assert kind == b'\x02', (key, kind)
+            fields[key] = string()
+    assert data.read() == b'\0\0\x09', 'incorrect AMF array count or terminator'
+    return fields
+
+
+def exercise_media(sock, process, video_only):
+    from http_flv_test import IDR, PPS, SILENCE, SPS, adts, predicted
+
+    def send(track, ms, payload):
+        process.stdin.write(f'{track} {1000000 + ms*1000} {payload.hex()}\n')
+        process.stdin.flush()
+
+    def media(typ, ms):
+        t, sid, payload, stamp = message(sock, with_timestamp=True)
+        assert (t, sid, stamp) == (typ, SID, ms), (t, sid, stamp)
+        return payload
+
+    initial = metadata(media(18, 0))
+    assert (initial['width'], initial['height'], initial['videocodecid']) == (1280, 720, 7)
+    assert not {'audiocodecid', 'audiosamplerate', 'audiochannels'} & initial.keys()
+    mono = adts(4)  # 44.1 kHz AAC-LC
+    send('a', -500, mono)  # Discarded audio must not establish the stream's time base.
+    send('v', 0, SPS + PPS + IDR)
+    assert media(9, 0).startswith(b'\x17\x00')
+    assert media(9, 0).startswith(b'\x17\x01')
+    send('a', 10, mono[:-1])  # truncated frame
+    send('a', 11, mono + b'\0')  # trailing bytes
+    send('a', 12, mono[:6] + bytes([mono[6] | 1]) + mono[7:])  # multiple raw data blocks
+    send('v', 40, predicted(1))
+    assert media(9, 40).startswith(b'\x27\x01')
+    if video_only:
+        return
+
+    def audio_change(ms, packet, rate, channels, asc, raw):
+        send('a', ms, packet)
+        updated = metadata(media(18, ms))
+        assert (updated['width'], updated['height'], updated['videocodecid']) == (1280, 720, 7)
+        assert (updated['audiocodecid'], updated['audiosamplerate'], updated['audiochannels']) == (10, rate, channels)
+        assert media(8, ms) == b'\xaf\x00' + asc
+        assert media(8, ms) == b'\xaf\x01' + raw
+
+    audio_change(100, mono, 44100, 1, b'\x12\x08', SILENCE)
+    # The previous raw packet has already crossed the socket, so this frame
+    # necessarily reaches a different SenderLoop batch.
+    send('a', 123, mono)
+    assert media(8, 123) == b'\xaf\x01' + SILENCE
+    stereo = bytes.fromhex('ff f1 4c 80 01 bf fc 21 10 04 60 8c 1c')  # 48 kHz stereo silence
+    audio_change(150, stereo, 48000, 2, b'\x11\x90', stereo[7:])
 
 
 def scenario(client, mode, ipv6=False):
@@ -131,9 +207,7 @@ def scenario(client, mode, ipv6=False):
                 # split its header over startup/runtime. Rejection must not leak text.
                 later = wire(cmd('onStatus', 0, info('NetStream.Publish.Denied', 'error')), fmt=1)
                 sock.sendall(status + (b'' if mode == 'lost' else later[:3]))
-                for typ in (18, 9, 9, 8, 8):
-                    t, sid, body = message(sock)
-                    assert (t, sid) == (typ, SID), (t, sid)
+                exercise_media(sock, process, video_only=(mode == 'lost'))
                 if mode == 'lost':
                     sock.shutdown(socket.SHUT_WR)
                     expect = 'connection lost: server closed connection'

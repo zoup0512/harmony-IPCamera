@@ -1,4 +1,5 @@
 #include "mic_streamer.h"
+#include "codec_records.h"
 
 #include <algorithm>
 #include <cstring>
@@ -41,6 +42,29 @@ void BuildAdts(uint8_t out[7], int profileBits, int sfIndex, int channels, int a
   out[4] = static_cast<uint8_t>((frameLen >> 3) & 0xFF);
   out[5] = static_cast<uint8_t>(((frameLen & 0x07) << 5) | 0x1F);
   out[6] = 0xFC;
+}
+
+void EmitAacFrame(const uint8_t* data, size_t size, int rate, int channels,
+                  TimestampUs pts, const MicStreamer::FrameSink& sink) {
+  // Harmony AAC encoders normally return one complete ADTS frame for the
+  // 1024-sample input. Keep its actual format and optional CRC intact.
+  if (size >= 2 && data[0] == 0xFF && (data[1] & 0xF0) == 0xF0) {
+    AdtsInfo info;
+    if (ParseAdts(data, size, &info) && static_cast<size_t>(info.frameLen) == size &&
+        info.profileBits == 1 && info.channels <= 2 && (data[6] & 3) == 0) {
+      sink(data, size, pts);
+    }
+    return;
+  }
+
+  // A raw AAC-LC access unit with channel data cannot start with the ADTS
+  // syncword (its first three bits would be ID_END).
+  const int sfIndex = SfIndexForRate(rate);
+  if (sfIndex < 0 || size > 8191 - 7) return;
+  uint8_t frame[8191];
+  BuildAdts(frame, 1 /* AAC-LC */, sfIndex, channels, static_cast<int>(size));
+  memcpy(frame + 7, data, size);
+  sink(frame, size + 7, pts);
 }
 
 }  // namespace
@@ -175,13 +199,10 @@ void MicStreamer::OnNewOutputData(OH_AVCodec*, uint32_t index, OH_AVMemory* data
     if (sink && data != nullptr) {
       const uint8_t* aac = OH_AVMemory_GetAddr(data);
       int32_t capacity = OH_AVMemory_GetSize(data);
-      int sfIndex = SfIndexForRate(self->sampleRate_);
-      if (aac != nullptr && sfIndex >= 0 && attr->size <= 8191 - 7 &&
-          attr->offset >= 0 && attr->offset <= capacity && attr->size <= capacity - attr->offset) {
-        uint8_t frame[8191];
-        BuildAdts(frame, 1 /* AAC-LC */, sfIndex, self->channels_, attr->size);
-        memcpy(frame + 7, aac + attr->offset, static_cast<size_t>(attr->size));
-        sink(frame, static_cast<size_t>(attr->size) + 7, attr->pts);
+      if (aac != nullptr && attr->offset >= 0 && attr->offset <= capacity &&
+          attr->size <= capacity - attr->offset) {
+        EmitAacFrame(aac + attr->offset, static_cast<size_t>(attr->size), self->sampleRate_,
+                     self->channels_, attr->pts, sink);
       }
     }
   }
@@ -292,6 +313,9 @@ bool MicStreamer::Start(int sampleRate, int channels, int bitrate, FrameSink sin
         }
         error = "aac encoder error " + std::to_string(codecError_);
       }
+      OH_LOG_Print(LOG_APP, LOG_WARN, LOG_DOMAIN, LOG_TAG,
+                   "mic format %{public}dHz x%{public}d failed: %{public}s",
+                   rates[i], ch, error.c_str());
       running_ = false;
       Cleanup();  // Native stop/release quiesces callbacks before the next attempt.
       std::lock_guard<std::mutex> lk(pcmMu_);
@@ -304,6 +328,8 @@ bool MicStreamer::Start(int sampleRate, int channels, int bitrate, FrameSink sin
     std::lock_guard<std::mutex> lk(stateMu_);
     sink_ = nullptr;
   }
+  OH_LOG_Print(LOG_APP, LOG_ERROR, LOG_DOMAIN, LOG_TAG,
+               "no usable microphone/AAC format: %{public}s", error.c_str());
   if (onError) onError("no usable microphone/AAC format: " + error);
   return false;
 }

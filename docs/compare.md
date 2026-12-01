@@ -23,7 +23,7 @@
 | 19 | RTSP     | RTP over TCP、UDP、RTCP                  | ✅ 已实现 | RTSP 音视频支持 UDP 或 TCP interleaved；绑定并通告真实 RTP/RTCP 端口或通道，为各 SSRC 生成带 NTP/RTP 时钟及计数的 RTCP SR/SDES。已覆盖双栈回环，不等于实现了全部可选 RTP 反馈扩展。 |
 | 20 | 认证     | HTTP、RTSP 用户名密码                    | ✅ 已实现 | 服务端对 HTTP 和 RTSP 读流/控制按单账号 Basic 鉴权，RTSP OPTIONS 可匿名探测。HTTP 默认不接受查询串密码；仅用户主动确认开启兼容选项后，GET /video 可接受旧 pw 参数，控制、抓拍、归档和 FLV 不接受。Basic 不是传输加密。 |
 | 21 | RTMP     | RTMP 音视频推流                          | ✅ 已实现 | 按事务 ID 等待 connect 和 createStream，使用服务端分配的 stream ID，收到 NetStream.Publish.Start 才报告成功。支持 AVC/AAC 和增强 RTMP 的 HEVC；不将传输 ACK 当作发布成功。 |
-| 22 | RTMP     | RTMPS 等其他推流协议                     | 🟡 有条件实现 | 支持 `rtmps://` 发布。系统 TLS 验证信任链并精确匹配 URL 的 DNS/IP SAN 后，发布器才获得一次性进程内管道；须收到 RTMP 发布确认才显示成功。证书不符不发送流密钥、不回退明文。已用 API 24 模拟器与本机 TLS 对端验证 H.264/AAC；不是所有推流协议或 RTMPS 拉流。 |
+| 22 | RTMP     | RTMPS 等其他推流协议                     | 🟡 有条件实现 | 支持 `rtmps://` 发布。系统 TLS 验证信任链并精确匹配 URL 的 DNS/IP SAN 后，发布器才获得一次性进程内管道；须收到 RTMP 发布确认才显示成功。证书不符不发送流密钥、不回退明文。已用 API 24 模拟器与本机 TLS 对端验证 H.264/AAC；不是所有推流协议或 RTMPS 拉流。2026-12-01 真机（JUY-AL50）：服务端放行 1936 后，`rtmps://live.razor123.site:1936/live/` 完成 TLS 1.3、证书/SAN 和 RTMP 发布，SRS HTTPS FLV/HLS 可用；无端口的 `rtmps://.../live/` 走 443（Caddy HTTPS），RTMP 握手收到 HTTP 400，必须显式 `:1936`。仍不支持 RTMPS 拉流。 |
 | 23 | RTMP     | 推流地址列表、选择、保存                 | ✅ 已实现 | 可按名称增删改选，支持完整 URL 或地址加 stream key，兼容旧记录；从管理页返回后刷新选中项。管理页遮盖密钥，偏好存储不能视作加密。 |
 | 24 | RTMP     | 推流失败、断线自动重试                   | ✅ 已实现 | 可识别的网络故障按 1、2、4、8 秒最多重试四次。明确的鉴权/协议拒绝不重试；用户停止、换址、停服取消等待，不在页面隐藏期间新建发布连接。 |
 | 25 | HTTP     | 浏览器 MJPEG 画面、JPEG 快照             | ✅ 已实现           | /video 持续输出 MJPEG，快照接口返回真实 JPEG。               |
@@ -55,7 +55,7 @@
 | 51 | ONVIF    | 修改远端摄像头编码参数                   | 🟡 有条件实现 | 管理页读取指定 Profile 的编码配置和设备选项，校验分辨率、FPS、码率及 codec profile，用户确认才提交单台设备。支持的 Media1 编码族和可改项以实际返回为准；不切换编码族，不自动重发写操作。 |
 | 52 | 客户端   | HTTP/MJPEG 实时查看                      | ✅ 已实现 | HTTP(S) MJPEG 专用分帧、首帧显示、Basic、错误和重试。可选择有界断线重连，默认关闭；离页/变更地址或鉴权即取消，证书或认证错误不重连。不会将输入 URL 当网页加载。 |
 | 53 | 客户端   | RTSP 实时播放                            | 🟡 有条件实现 | 应用内可播放 H.264 和 H.265 Main（8 位 4:2:0）。默认 RTSP/TCP 支持视频和可选 AAC；显式 UDP 单播仅视频。Basic/Digest 分别选择，Digest 等同源挑战才回应，失败不降级。未支持 RTSPS、组播或 HEVC Main10。 |
-| 54 | 客户端   | RTMP、HTTP-FLV、HLS 专用播放             | 🟡 有条件实现 | 应用内经典 RTMP v3 播放支持 AVC 及可选 AAC-LC；系统 AVPlayer 播放公开 HLS 与 HTTP-FLV，受保护的 FLV 通过同源加载器发送 Basic，不跟随重定向。RTMPS 拉流、增强 HEVC-FLV、带凭据或查询串的 HLS 尚不支持。 |
+| 54 | 客户端   | RTMP、HTTP-FLV、HLS 专用播放             | 🟡 有条件实现 | 应用内经典 RTMP v3 播放支持 AVC 及可选 AAC-LC；系统 AVPlayer 播放公开 HLS 与 HTTP-FLV，受保护的 FLV 通过同源加载器发送 Basic，不跟随重定向。RTMPS 拉流、增强 HEVC-FLV、带凭据或查询串的 HLS 尚不支持。2026-12-01 真机：HTTPS HTTP-FLV 在 JUY-AL50 与 Android CDY-AN90 均出画。Android 已验证 HTTPS HLS。JUY-AL50 已验证带麦 RTMPS 发布及对应 HTTPS HLS 反拉；关麦时当前 SRS 切片仍通告空 AAC 轨，Harmony 播放失败。 |
 | 55 | 客户端   | 监听远端声音、向远端对讲                 | ✅ 已实现 | RTSP 可主动监听 AAC-hbr；对讲先由用户点录音并授权麦克风，再明确点发送到所选 HTTP(S) 源的 /put_voice。可选 Android M4A 或 Harmony ADTS；离页/换设备取消，不自动发送。 |
 | 56 | 客户端   | 全屏播放、进度拖动等完整控制             | 🟡 有条件实现 | 观看端支持全屏、远端手动/移动录像选择播放及导出，本地录像可拖动。支持系统画中画的设备可由用户主动迁移已出画的 XComponent（RTSP、RTMP、HLS 或 FLV）；MJPEG 的 Image 不伪装成可迁移 Surface，仍可全屏。真机窗口恢复/抢占待验。 |
 | 57 | 应用     | 基础设置持久化                           | ✅ 已实现           | 服务参数、账号等确实保存和读取；但个别设置仍有“已保存却未正确应用”的问题。 |

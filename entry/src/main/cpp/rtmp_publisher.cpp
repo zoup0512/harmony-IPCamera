@@ -2,6 +2,7 @@
 #include "rtmp_tls_pipe.h"
 #include "rtmp_chunk_parser.h"
 #include "rtmp_command.h"
+#include "codec_records.h"
 
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -363,12 +364,12 @@ std::vector<uint8_t> PublishCommand(const std::string& stream) {
   return v;
 }
 
-std::vector<uint8_t> MetaDataCommand(int width, int height, int audioRate,
-                                     int audioChannels, bool h265) {
+std::vector<uint8_t> BuildMetaData(int width, int height, bool h265,
+                                   const AdtsInfo* audio) {
   std::vector<uint8_t> v;
   AmfString(v, "@setDataFrame");
   AmfString(v, "onMetaData");
-  AmfMapBegin(v, 8);
+  AmfMapBegin(v, audio ? 8 : 5);
   AmfKey(v, "width");
   AmfNumber(v, width);
   AmfKey(v, "height");
@@ -382,12 +383,14 @@ std::vector<uint8_t> MetaDataCommand(int width, int height, int audioRate,
     AmfKey(v, "videocodecid");
     AmfNumber(v, 7);
   }
-  AmfKey(v, "audiocodecid");
-  AmfNumber(v, 10);
-  AmfKey(v, "audiosamplerate");
-  AmfNumber(v, audioRate);
-  AmfKey(v, "audiochannels");
-  AmfNumber(v, audioChannels);
+  if (audio) {
+    AmfKey(v, "audiocodecid");
+    AmfNumber(v, 10);
+    AmfKey(v, "audiosamplerate");
+    AmfNumber(v, audio->sampleRate);
+    AmfKey(v, "audiochannels");
+    AmfNumber(v, audio->channels);
+  }
   AmfKey(v, "encoder");
   AmfString(v, "harmony-ipcamera");
   AmfMapEnd(v);
@@ -454,18 +457,6 @@ std::vector<uint8_t> AvcSequenceHeader(const std::vector<uint8_t>& sps,
   body.push_back(0x00);  // AVC sequence header
   Put3(body, 0);
   body.insert(body.end(), rec.begin(), rec.end());
-  return body;
-}
-
-std::vector<uint8_t> AacSequenceHeader(int profileBits, int sfIndex,
-                                       int channels) {
-  const int aot = profileBits + 1;
-  std::vector<uint8_t> body;
-  body.push_back(0xAF);  // AAC | rate flag | 16-bit | stereo flag
-  body.push_back(0x00);  // sequence header
-  body.push_back(static_cast<uint8_t>((aot << 3) | (sfIndex >> 1)));
-  body.push_back(
-      static_cast<uint8_t>(((sfIndex & 1) << 7) | (channels << 3)));
   return body;
 }
 
@@ -536,6 +527,11 @@ struct RtmpPublisher::PeerSession {
 
 RtmpPublisher::~RtmpPublisher() { Stop(); }
 
+std::vector<uint8_t> RtmpPublisher::MetaDataCommand(const AdtsInfo* audio) {
+  std::lock_guard<std::mutex> lk(paramMu_);
+  return BuildMetaData(width_, height_, videoIsH265_, audio);
+}
+
 std::string RtmpPublisher::LastError() const {
   std::lock_guard<std::mutex> lk(errMu_);
   return lastError_;
@@ -571,10 +567,9 @@ size_t RtmpPublisher::QueuedBytes(const OutMsg& msg) {
   return msg.payload.size() + 18U;
 }
 
-void RtmpPublisher::ResetQueueLocked() {
+void RtmpPublisher::DropQueuedMediaLocked() {
   queue_.clear();
   queuedBytes_ = 0;
-  inFlightBytes_ = 0;
   waitingForKeyframe_ = true;
   queuedVideoConfigSet_ = false;
   queuedVideoConfigVersion_ = 0;
@@ -585,7 +580,8 @@ void RtmpPublisher::ResetQueueLocked() {
 void RtmpPublisher::ResetQueue() {
   {
     std::lock_guard<std::mutex> lk(queueMu_);
-    ResetQueueLocked();
+    DropQueuedMediaLocked();
+    inFlightBytes_ = 0;
   }
   queueCv_.notify_all();
 }
@@ -593,8 +589,6 @@ void RtmpPublisher::ResetQueue() {
 void RtmpPublisher::ResetSessionState() {
   ResetQueue();
   std::lock_guard<std::mutex> lk(paramMu_);
-  audioRate_ = 48000;
-  audioChannels_ = 1;
   videoIsH265_ = presetVideoParamsValid_ ? presetVideoIsH265_ : false;
   vps_ = presetVideoParamsValid_ ? presetVps_ : std::vector<uint8_t>();
   sps_ = presetVideoParamsValid_ ? presetSps_ : std::vector<uint8_t>();
@@ -901,21 +895,7 @@ bool RtmpPublisher::ConnectAndPublish(const std::string& tcUrl,
   }
   peer.stage = PeerSession::Live;
 
-  int w = 0;
-  int h = 0;
-  int rate = 48000;
-  int channels = 1;
-  bool h265 = false;
-  {
-    std::lock_guard<std::mutex> lk(paramMu_);
-    w = width_;
-    h = height_;
-    rate = audioRate_;
-    channels = audioChannels_;
-    h265 = videoIsH265_;
-  }
-  return sendMsg(MSG_AMF0_DATA, 5, peer.streamId, 0,
-                 MetaDataCommand(w, h, rate, channels, h265));
+  return sendMsg(MSG_AMF0_DATA, 5, peer.streamId, 0, MetaDataCommand(nullptr));
 }
 
 // Hand the same decoder (partial chunks, acknowledgement counters and
@@ -1027,10 +1007,8 @@ void RtmpPublisher::SenderLoop(int fd, std::unique_ptr<PeerSession> peer) {
       local.swap(queue_);
       inFlightBytes_ = queuedBytes_;
       queuedBytes_ = 0;
-      queuedVideoConfigSet_ = false;
-      queuedVideoConfigVersion_ = 0;
-      queuedAudioConfigSet_ = false;
-      queuedAudioConfig_ = 0;
+      // This batch will be sent before any newly queued frames. Its codec
+      // headers still apply until a format change, queue drop or reconnect.
     }
 
     for (OutMsg& msg : local) {
@@ -1090,22 +1068,13 @@ bool RtmpPublisher::EnqueueVideo(OutMsg frame, OutMsg sequenceHeader,
       // exceeds the hard cap. Fail rather than silently corrupting the stream.
       impossible = true;
     } else {
-      if (waitingForKeyframe_) {
-        if (!keyFrame) return false;
-        ResetQueueLocked();
-      }
+      if (waitingForKeyframe_ && !keyFrame) return false;
 
       const bool needSequence =
           !queuedVideoConfigSet_ || queuedVideoConfigVersion_ != configVersion;
       size_t required = frameBytes + (needSequence ? sequenceBytes : 0);
       if (inFlightBytes_ + queuedBytes_ + required > kMaxQueuedBytes) {
-        queue_.clear();
-        queuedBytes_ = 0;
-        waitingForKeyframe_ = true;
-        queuedVideoConfigSet_ = false;
-        queuedVideoConfigVersion_ = 0;
-        queuedAudioConfigSet_ = false;
-        queuedAudioConfig_ = 0;
+        DropQueuedMediaLocked();
         if (!keyFrame) return false;
         required = sequenceBytes + frameBytes;
       }
@@ -1122,8 +1091,6 @@ bool RtmpPublisher::EnqueueVideo(OutMsg frame, OutMsg sequenceHeader,
         queue_.push_back(std::move(frame));
         waitingForKeyframe_ = false;
         queued = true;
-      } else {
-        impossible = true;
       }
     }
   }
@@ -1135,53 +1102,6 @@ bool RtmpPublisher::EnqueueVideo(OutMsg frame, OutMsg sequenceHeader,
   if (!queued) return false;
   queueCv_.notify_one();
   return true;
-}
-
-bool RtmpPublisher::EnqueueAudio(OutMsg frame, OutMsg sequenceHeader,
-                                 uint32_t configKey) {
-  if (!running_.load() || cancelRequested_.load()) return false;
-
-  bool overflow = false;
-  bool queued = false;
-  {
-    std::lock_guard<std::mutex> lk(queueMu_);
-    if (!running_.load() || cancelRequested_.load()) return false;
-    if (waitingForKeyframe_) return false;
-
-    const bool needSequence =
-        !queuedAudioConfigSet_ || queuedAudioConfig_ != configKey;
-    const size_t sequenceBytes = QueuedBytes(sequenceHeader);
-    const size_t frameBytes = QueuedBytes(frame);
-    const size_t required = frameBytes + (needSequence ? sequenceBytes : 0);
-    if (required > kMaxQueuedBytes ||
-        inFlightBytes_ + queuedBytes_ + required > kMaxQueuedBytes) {
-      queue_.clear();
-      queuedBytes_ = 0;
-      waitingForKeyframe_ = true;
-      queuedVideoConfigSet_ = false;
-      queuedVideoConfigVersion_ = 0;
-      queuedAudioConfigSet_ = false;
-      queuedAudioConfig_ = 0;
-      overflow = true;
-    } else {
-      if (needSequence) {
-        queuedBytes_ += sequenceBytes;
-        queue_.push_back(std::move(sequenceHeader));
-        queuedAudioConfigSet_ = true;
-        queuedAudioConfig_ = configKey;
-      }
-      queuedBytes_ += frameBytes;
-      queue_.push_back(std::move(frame));
-      queued = true;
-    }
-  }
-
-  if (queued) queueCv_.notify_one();
-  if (overflow) {
-    OH_LOG_Print(LOG_APP, LOG_WARN, LOG_DOMAIN, LOG_TAG,
-                 "RTMP queue reached 4 MiB; dropping stale media until next keyframe");
-  }
-  return queued;
 }
 
 bool RtmpPublisher::TimestampToMs(int64_t tsUs, bool video,
@@ -1339,7 +1259,7 @@ void RtmpPublisher::SendH264Packet(const uint8_t* data, size_t size,
   OutMsg sequence;
   sequence.type = MSG_VIDEO;
   sequence.csid = 6;
-  sequence.tsMs = 0;
+  sequence.tsMs = timestampMs;
   sequence.payload = h265 ? HevcSequenceTag(vps, sps, pps)
                           : AvcSequenceHeader(sps, pps);
 
@@ -1369,55 +1289,46 @@ void RtmpPublisher::SendH264Packet(const uint8_t* data, size_t size,
 
 void RtmpPublisher::SendAdtsPacket(const uint8_t* data, size_t size,
                                    int64_t tsUs) {
-  if (!running_.load() || cancelRequested_.load() || data == nullptr ||
-      size < 8) {
-    return;
+  AdtsInfo audio;
+  if (!ParseAdts(data, size, &audio) || size != static_cast<size_t>(audio.frameLen) ||
+      (data[6] & 3) != 0) return;
+
+  {
+    std::lock_guard<std::mutex> lk(queueMu_);
+    if (!running_.load() || cancelRequested_.load() || waitingForKeyframe_) return;
+    uint32_t timestampMs;
+    if (!TimestampToMs(tsUs, false, &timestampMs)) return;
+
+    OutMsg frame{MSG_AUDIO, 4, 0, timestampMs, {0xAF, 0x01}};
+    frame.payload.insert(frame.payload.end(), data + audio.headerLen, data + size);
+    const uint32_t config = (audio.profileBits << 16) | (audio.sfIndex << 8) | audio.channels;
+    const bool newConfig = !queuedAudioConfigSet_ || queuedAudioConfig_ != config;
+    OutMsg metadata, sequence;
+    size_t required = QueuedBytes(frame);
+    if (newConfig) {
+      metadata = {MSG_AMF0_DATA, 5, 0, timestampMs, MetaDataCommand(&audio)};
+      sequence = {MSG_AUDIO, 4, 0, timestampMs, {0xAF, 0x00}};
+      auto asc = AacConfigBytes(audio.profileBits, audio.sfIndex, audio.channels);
+      sequence.payload.insert(sequence.payload.end(), asc.begin(), asc.end());
+      required += QueuedBytes(metadata) + QueuedBytes(sequence);
+    }
+    if (inFlightBytes_ + queuedBytes_ + required > kMaxQueuedBytes) {
+      DropQueuedMediaLocked();
+      OH_LOG_Print(LOG_APP, LOG_WARN, LOG_DOMAIN, LOG_TAG,
+                   "RTMP queue reached 4 MiB; dropping stale media until next keyframe");
+      return;
+    }
+    // Keep the declaration, decoder config and first access unit together.
+    if (newConfig) {
+      queue_.push_back(std::move(metadata));
+      queue_.push_back(std::move(sequence));
+      queuedAudioConfigSet_ = true;
+      queuedAudioConfig_ = config;
+    }
+    queue_.push_back(std::move(frame));
+    queuedBytes_ += required;
   }
-  if (data[0] != 0xFF || (data[1] & 0xF6) != 0xF0) return;
-
-  const int profileBits = (data[2] >> 6) & 0x03;
-  const int sfIndex = (data[2] >> 2) & 0x0F;
-  const int channels = ((data[2] & 0x01) << 2) | ((data[3] >> 6) & 0x03);
-  const int frameLen = ((data[3] & 0x03) << 11) | (data[4] << 3) |
-                       ((data[5] >> 5) & 0x07);
-  const int headerLen = (data[1] & 0x01) ? 7 : 9;
-  if (sfIndex >= 13 || channels <= 0 || frameLen < headerLen + 1 ||
-      frameLen > 8192 || static_cast<size_t>(frameLen) > size) {
-    return;
-  }
-  const size_t aacLen =
-      static_cast<size_t>(frameLen) - static_cast<size_t>(headerLen);
-
-  uint32_t timestampMs = 0;
-  if (!TimestampToMs(tsUs, false, &timestampMs)) return;
-
-  OutMsg sequence;
-  sequence.type = MSG_AUDIO;
-  sequence.csid = 4;
-  sequence.tsMs = 0;
-  sequence.payload = AacSequenceHeader(profileBits, sfIndex, channels);
-
-  OutMsg frame;
-  frame.type = MSG_AUDIO;
-  frame.csid = 4;
-  frame.tsMs = timestampMs;
-  frame.payload.push_back(0xAF);
-  frame.payload.push_back(0x01);
-  frame.payload.insert(frame.payload.end(), data + headerLen,
-                       data + headerLen + aacLen);
-
-  const uint32_t configKey =
-      (static_cast<uint32_t>(profileBits) << 16) |
-      (static_cast<uint32_t>(sfIndex) << 8) |
-      static_cast<uint32_t>(channels);
-  if (EnqueueAudio(std::move(frame), std::move(sequence), configKey)) {
-    std::lock_guard<std::mutex> lk(paramMu_);
-    static const int kSampleRates[13] = {96000, 88200, 64000, 48000, 44100,
-                                         32000, 24000, 22050, 16000, 12000,
-                                         11025, 8000, 7350};
-    audioRate_ = kSampleRates[sfIndex];
-    audioChannels_ = channels;
-  }
+  queueCv_.notify_one();
 }
 
 void RtmpPublisher::Cancel() {

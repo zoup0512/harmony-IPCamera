@@ -350,6 +350,63 @@ void testOutput(int channels) {
                "bounds and exactly-once output release\n";
 }
 
+void testFramedOutput(int channels) {
+  OH_AVCodec codec;
+  MicStreamer mic;
+  initialize(mic, codec, channels);
+  std::vector<std::vector<uint8_t>> packets;
+  OH_AVCodecBufferAttr attr{};
+  attr.offset = 3;
+  attr.pts = 7654321;
+  mic.sink_ = [&](const uint8_t* bytes, size_t size, int64_t pts) {
+    CHECK(pts == attr.pts);
+    packets.emplace_back(bytes, bytes + size);
+  };
+  OH_AVMemory memory(attr.offset + 8191);
+  auto deliver = [&](const std::vector<uint8_t>& frame, bool valid) {
+    std::copy(frame.begin(), frame.end(), memory.addr() + attr.offset);
+    attr.size = static_cast<int32_t>(frame.size());
+    const size_t before = packets.size();
+    const uint32_t index = static_cast<uint32_t>(codec.freed.size());
+    MicStreamer::OnNewOutputData(&codec, index, &memory, &attr, &mic);
+    CHECK(codec.freed.size() == index + 1 && codec.freed.back() == index);
+    CHECK(packets.size() == before + (valid ? 1 : 0));
+    if (valid) CHECK(packets.back() == frame);
+    memory.checkGuards();
+  };
+  // One AAC-LC frame of 12 bytes at 48 kHz.
+  const std::vector<uint8_t> adts{
+      0xFF, 0xF1, 0x4C, static_cast<uint8_t>(channels << 6), 0x01, 0x9F, 0xFC,
+      1, 2, 3, 4, 5};
+  deliver(adts, true);
+  auto crc = adts;
+  crc[1] = 0xF0;
+  crc[5] = 0xDF;  // 14 bytes including the 2-byte CRC
+  crc.insert(crc.begin() + 7, {0x12, 0x34});
+  deliver(crc, true);
+  auto largest = adts;
+  largest.resize(8191);
+  largest[3] |= 3;
+  largest[4] = largest[5] = 0xFF;
+  deliver(largest, true);
+
+  auto truncated = adts;
+  truncated.pop_back();
+  deliver(truncated, false);
+  auto multiple = adts;
+  multiple.insert(multiple.end(), adts.begin(), adts.end());
+  deliver(multiple, false);
+  auto multiBlock = adts;
+  multiBlock[6] |= 1;
+  deliver(multiBlock, false);
+  auto badRate = adts;
+  badRate[2] |= 0x3C;
+  deliver(badRate, false);
+  deliver({0xFF, 0xF1}, false);
+  std::cout << "PASS " << channels << "ch native ADTS: one header, CRC, max length, "
+               "malformed and multi-block output dropped\n";
+}
+
 int main() {
   try {
     for (int channels : {1, 2}) {
@@ -360,6 +417,7 @@ int main() {
       testInvalidInput(channels, 1024 * 2 * channels, false, false);
       testInvalidInput(channels, 1024 * 2 * channels, true, true);
       testOutput(channels);
+      testFramedOutput(channels);
     }
     std::cout << "PASS undersized/null/invalid input buffers: no write, no submission, "
                  "PCM preserved, recovery with a valid buffer\n";
@@ -382,11 +440,13 @@ def build_source(source_path):
     header = re.sub(r'^#include <(?:multimedia|ohaudio)/[^\n]+\n', '', header, flags=re.M)
     header = header.replace('#include "media_time.h"', '')
     header = re.sub(r'(?m)^([ \t]*)private:', r'\1public:', header)
-    parts = [ADAPTER, '#line 1 "mic_streamer.h"\n', header, '\nnamespace ipcam {\n']
+    codec_records = CPP.with_name("codec_records.h").as_posix()
+    parts = [ADAPTER, '#include "%s"\n' % codec_records,
+             '#line 1 "mic_streamer.h"\n', header, '\nnamespace ipcam {\n']
     constant = re.search(r'constexpr\s+size_t\s+kAacSamplesPerFrame\s*=\s*[^;]+;', source)
     if constant:
         parts.append(constant.group())
-    for name in ("SfIndexForRate", "BuildAdts", "MicStreamer::OnReadData",
+    for name in ("SfIndexForRate", "BuildAdts", "EmitAacFrame", "MicStreamer::OnReadData",
                  "MicStreamer::OnNeedInputData", "MicStreamer::DrainPendingInputs",
                  "MicStreamer::OnNewOutputData"):
         body, line = extract_function(source, name)

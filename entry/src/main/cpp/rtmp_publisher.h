@@ -14,6 +14,8 @@
 
 namespace ipcam {
 
+struct AdtsInfo;
+
 // Minimal RTMP client + FLV muxing (the HarmonyOS replacement of the original
 // libRTMPPublisher.so / FlvPublisher). Supports the subset needed to publish
 // H.264/H.265 + AAC to standard servers (nginx-rtmp, SRS, ...).
@@ -69,7 +71,7 @@ class RtmpPublisher {
   void SenderLoop(int fd, std::unique_ptr<PeerSession> peer);
   bool EnqueueVideo(OutMsg frame, OutMsg sequenceHeader, bool keyFrame,
                     uint64_t configVersion);
-  bool EnqueueAudio(OutMsg frame, OutMsg sequenceHeader, uint32_t configKey);
+  std::vector<uint8_t> MetaDataCommand(const AdtsInfo* audio);
   bool WaitingForKeyframe();
   bool TimestampToMs(int64_t tsUs, bool video, uint32_t* tsMs);
   void FailOnce(const std::string& detail, bool startup);
@@ -77,7 +79,7 @@ class RtmpPublisher {
   void InterruptSocket();
   void CloseSocketIf(int expectedFd);
   void ResetQueue();
-  void ResetQueueLocked();
+  void DropQueuedMediaLocked();
   void ResetSessionState();
   static size_t QueuedBytes(const OutMsg& msg);
   static std::vector<uint8_t> BuildWireMessage(const OutMsg& msg);
@@ -115,8 +117,6 @@ class RtmpPublisher {
   std::mutex paramMu_;
   int width_ = 0;
   int height_ = 0;
-  int audioRate_ = 48000;
-  int audioChannels_ = 1;
   bool videoIsH265_ = false;  // enhanced-RTMP (fourCC hvc1) when true
   std::vector<uint8_t> vps_;  // active H.265 VPS
   std::vector<uint8_t> sps_;

@@ -1,5 +1,6 @@
 #include "rtmp_publisher.h"
 #include <iostream>
+#include <sstream>
 
 // Driven by a loopback peer. No camera, platform logging, or external server.
 int main(int argc, char** argv) {
@@ -9,13 +10,22 @@ int main(int argc, char** argv) {
     std::cout << p.LastError() << std::endl;
     return 0;
   }
-  const uint8_t video[] = {0,0,1,0x67,0x42,0,0x1f,0,0,1,0x68,1,0,0,1,0x65,9};
-  const uint8_t audio[] = {0xff,0xf1,0x4c,0x40,1,0x1f,0xfc,0xac};
-  p.SendH264Packet(video, sizeof(video), 1000000);
-  p.SendAdtsPacket(audio, sizeof(audio), 1000000);
   std::cout << "publishing" << std::endl;
   std::string line;
-  std::getline(std::cin, line);
+  while (std::getline(std::cin, line) && line != "stop") {
+    std::istringstream input(line);
+    char track;
+    int64_t timestampUs;
+    std::string hex;
+    if (!(input >> track >> timestampUs >> hex) || hex.size() % 2 != 0) return 2;
+    std::vector<uint8_t> bytes;
+    for (size_t i = 0; i < hex.size(); i += 2) {
+      bytes.push_back(static_cast<uint8_t>(std::stoul(hex.substr(i, 2), nullptr, 16)));
+    }
+    if (track == 'v') p.SendH264Packet(bytes.data(), bytes.size(), timestampUs);
+    else if (track == 'a') p.SendAdtsPacket(bytes.data(), bytes.size(), timestampUs);
+    else return 2;
+  }
   p.Stop();
   std::cout << p.LastError() << std::endl;
 }
