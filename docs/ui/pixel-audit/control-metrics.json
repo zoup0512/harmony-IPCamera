@@ -1,0 +1,339 @@
+{
+  "pillow_version": "12.3.0",
+  "source_sha256": {
+    "01-android-home-empty.png": "7f682ffdbbfbaaa32cfa0b24ce252233391e1c023c0624039f7380d7bcad8162",
+    "01-home.png": "f399cebf19ae1b358f865dcb8d4c123fdb29e6f5725d0a925fa88dda05c7af1f",
+    "02-android-home-fab-open.png": "3b5a819fb5da69fc13bb402319a209de5400fe9e6bbb8ec9ca211c76992d7ef2",
+    "02-home-fab.png": "e1fece4c49790110cfbf86917eda5f3561c766d8b9bc3782687714a4cd52fcef",
+    "03-android-settings.png": "1588fee851ff29310107230c6667cf75a7f1735a4b7ca6d8b12b346022ef28f2",
+    "03-settings.png": "e101d1ab97b5021dc479340f1977033bd6c3768d64e7f72ef98b71813fc9a63f"
+  },
+  "android_geometry": [
+    1080,
+    2340,
+    72,
+    2268,
+    3.0
+  ],
+  "harmony_geometry": [
+    1100,
+    2380,
+    139,
+    2299,
+    2.9
+  ],
+  "samples_per_dp_or_vp": 3,
+  "resampling": "bilinear",
+  "rois": [
+    {
+      "page": "home",
+      "roi": "Search icon",
+      "anchor": [
+        "right",
+        "top"
+      ],
+      "logical_box": [
+        -94,
+        14,
+        28,
+        28
+      ],
+      "android_px_box": [
+        798.0,
+        114.0,
+        882.0,
+        198.0
+      ],
+      "harmony_px_box": [
+        827.4,
+        179.6,
+        908.6,
+        260.8
+      ],
+      "valid_pixels": 7056,
+      "masked_pixels": 0,
+      "exact_pct": 61.65,
+      "max_channel_delta_gt_8_pct": 21.84,
+      "max_channel_delta_gt_32_pct": 18.68
+    },
+    {
+      "page": "home",
+      "roi": "Settings icon",
+      "anchor": [
+        "right",
+        "top"
+      ],
+      "logical_box": [
+        -42,
+        14,
+        28,
+        28
+      ],
+      "android_px_box": [
+        954.0,
+        114.0,
+        1038.0,
+        198.0
+      ],
+      "harmony_px_box": [
+        978.2,
+        179.6,
+        1059.4,
+        260.8
+      ],
+      "valid_pixels": 7056,
+      "masked_pixels": 0,
+      "exact_pct": 40.52,
+      "max_channel_delta_gt_8_pct": 41.43,
+      "max_channel_delta_gt_32_pct": 36.47
+    },
+    {
+      "page": "home",
+      "roi": "Service Wi-Fi icon",
+      "anchor": [
+        "left",
+        "bottom"
+      ],
+      "logical_box": [
+        8,
+        -43,
+        36,
+        32
+      ],
+      "android_px_box": [
+        24.0,
+        2139.0,
+        132.0,
+        2235.0
+      ],
+      "harmony_px_box": [
+        23.2,
+        2174.3,
+        127.6,
+        2267.1
+      ],
+      "valid_pixels": 10368,
+      "masked_pixels": 0,
+      "exact_pct": 73.47,
+      "max_channel_delta_gt_8_pct": 7.75,
+      "max_channel_delta_gt_32_pct": 2.52
+    },
+    {
+      "page": "home",
+      "roi": "Add glyph - collapsed",
+      "anchor": [
+        "right",
+        "bottom"
+      ],
+      "logical_box": [
+        -57,
+        -67,
+        28,
+        28
+      ],
+      "android_px_box": [
+        909.0,
+        2067.0,
+        993.0,
+        2151.0
+      ],
+      "harmony_px_box": [
+        934.7,
+        2104.7,
+        1015.9,
+        2185.9
+      ],
+      "valid_pixels": 7056,
+      "masked_pixels": 0,
+      "exact_pct": 0.44,
+      "max_channel_delta_gt_8_pct": 18.35,
+      "max_channel_delta_gt_32_pct": 6.53
+    },
+    {
+      "page": "menu",
+      "roi": "Close glyph - menu open",
+      "anchor": [
+        "right",
+        "bottom"
+      ],
+      "logical_box": [
+        -57,
+        -67,
+        28,
+        28
+      ],
+      "android_px_box": [
+        909.0,
+        2067.0,
+        993.0,
+        2151.0
+      ],
+      "harmony_px_box": [
+        934.7,
+        2104.7,
+        1015.9,
+        2185.9
+      ],
+      "valid_pixels": 7056,
+      "masked_pixels": 0,
+      "exact_pct": 0.43,
+      "max_channel_delta_gt_8_pct": 21.81,
+      "max_channel_delta_gt_32_pct": 12.68
+    },
+    {
+      "page": "menu",
+      "roi": "ONVIF action button",
+      "anchor": [
+        "right",
+        "bottom"
+      ],
+      "logical_box": [
+        -65,
+        -245,
+        44,
+        44
+      ],
+      "android_px_box": [
+        885.0,
+        1533.0,
+        1017.0,
+        1665.0
+      ],
+      "harmony_px_box": [
+        911.5,
+        1588.5,
+        1039.1,
+        1716.1
+      ],
+      "valid_pixels": 17424,
+      "masked_pixels": 0,
+      "exact_pct": 10.45,
+      "max_channel_delta_gt_8_pct": 36.5,
+      "max_channel_delta_gt_32_pct": 15.54
+    },
+    {
+      "page": "menu",
+      "roi": "IP action button",
+      "anchor": [
+        "right",
+        "bottom"
+      ],
+      "logical_box": [
+        -65,
+        -191,
+        44,
+        44
+      ],
+      "android_px_box": [
+        885.0,
+        1695.0,
+        1017.0,
+        1827.0
+      ],
+      "harmony_px_box": [
+        911.5,
+        1745.1,
+        1039.1,
+        1872.7
+      ],
+      "valid_pixels": 17424,
+      "masked_pixels": 0,
+      "exact_pct": 10.34,
+      "max_channel_delta_gt_8_pct": 31.81,
+      "max_channel_delta_gt_32_pct": 11.81
+    },
+    {
+      "page": "menu",
+      "roi": "QR action button",
+      "anchor": [
+        "right",
+        "bottom"
+      ],
+      "logical_box": [
+        -65,
+        -137,
+        44,
+        44
+      ],
+      "android_px_box": [
+        885.0,
+        1857.0,
+        1017.0,
+        1989.0
+      ],
+      "harmony_px_box": [
+        911.5,
+        1901.7,
+        1039.1,
+        2029.3
+      ],
+      "valid_pixels": 17424,
+      "masked_pixels": 0,
+      "exact_pct": 8.55,
+      "max_channel_delta_gt_8_pct": 42.82,
+      "max_channel_delta_gt_32_pct": 20.54
+    },
+    {
+      "page": "settings",
+      "roi": "Settings back icon",
+      "anchor": [
+        "left",
+        "top"
+      ],
+      "logical_box": [
+        6,
+        8,
+        40,
+        40
+      ],
+      "android_px_box": [
+        18.0,
+        96.0,
+        138.0,
+        216.0
+      ],
+      "harmony_px_box": [
+        17.4,
+        162.2,
+        133.4,
+        278.2
+      ],
+      "valid_pixels": 14400,
+      "masked_pixels": 0,
+      "exact_pct": 90.89,
+      "max_channel_delta_gt_8_pct": 6.09,
+      "max_channel_delta_gt_32_pct": 5.45
+    },
+    {
+      "page": "settings",
+      "roi": "Settings title",
+      "anchor": [
+        "left",
+        "top"
+      ],
+      "logical_box": [
+        50,
+        8,
+        120,
+        40
+      ],
+      "android_px_box": [
+        150.0,
+        96.0,
+        510.0,
+        216.0
+      ],
+      "harmony_px_box": [
+        145.0,
+        162.2,
+        493.0,
+        278.2
+      ],
+      "valid_pixels": 43200,
+      "masked_pixels": 0,
+      "exact_pct": 65.76,
+      "max_channel_delta_gt_8_pct": 22.98,
+      "max_channel_delta_gt_32_pct": 19.87
+    }
+  ]
+}

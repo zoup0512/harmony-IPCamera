@@ -1,0 +1,215 @@
+{
+  "pillow_version": "12.3.0",
+  "source_sha256": {
+    "01-android-home-empty.png": "7f682ffdbbfbaaa32cfa0b24ce252233391e1c023c0624039f7380d7bcad8162",
+    "01-home.png": "f399cebf19ae1b358f865dcb8d4c123fdb29e6f5725d0a925fa88dda05c7af1f",
+    "02-android-home-fab-open.png": "3b5a819fb5da69fc13bb402319a209de5400fe9e6bbb8ec9ca211c76992d7ef2",
+    "02-home-fab.png": "e1fece4c49790110cfbf86917eda5f3561c766d8b9bc3782687714a4cd52fcef",
+    "03-android-settings.png": "1588fee851ff29310107230c6667cf75a7f1735a4b7ca6d8b12b346022ef28f2",
+    "03-settings.png": "e101d1ab97b5021dc479340f1977033bd6c3768d64e7f72ef98b71813fc9a63f"
+  },
+  "android_geometry": [
+    1080,
+    2340,
+    72,
+    2268,
+    3.0
+  ],
+  "harmony_geometry": [
+    1100,
+    2380,
+    139,
+    2299,
+    2.9
+  ],
+  "samples_per_dp_or_vp": 3,
+  "resampling": "bilinear",
+  "rois": [
+    {
+      "page": "home",
+      "roi": "Title",
+      "anchor": [
+        "left",
+        "top"
+      ],
+      "logical_box": [
+        6,
+        3,
+        122,
+        50
+      ],
+      "android_px_box": [
+        18.0,
+        81.0,
+        384.0,
+        231.0
+      ],
+      "harmony_px_box": [
+        17.4,
+        147.7,
+        371.2,
+        292.7
+      ],
+      "valid_pixels": 54900,
+      "masked_pixels": 0,
+      "exact_pct": 79.14,
+      "max_channel_delta_gt_8_pct": 11.62,
+      "max_channel_delta_gt_32_pct": 9.12
+    },
+    {
+      "page": "home",
+      "roi": "Toolbar actions",
+      "anchor": [
+        "right",
+        "top"
+      ],
+      "logical_box": [
+        -108,
+        2,
+        108,
+        52
+      ],
+      "android_px_box": [
+        756.0,
+        78.0,
+        1080.0,
+        234.0
+      ],
+      "harmony_px_box": [
+        786.8,
+        144.8,
+        1100.0,
+        295.6
+      ],
+      "valid_pixels": 50544,
+      "masked_pixels": 0,
+      "exact_pct": 86.34,
+      "max_channel_delta_gt_8_pct": 8.82,
+      "max_channel_delta_gt_32_pct": 7.7
+    },
+    {
+      "page": "home",
+      "roi": "Service label",
+      "anchor": [
+        "center",
+        "bottom"
+      ],
+      "logical_box": [
+        -94,
+        -51,
+        188,
+        49
+      ],
+      "android_px_box": [
+        258.0,
+        2115.0,
+        822.0,
+        2262.0
+      ],
+      "harmony_px_box": [
+        277.4,
+        2151.1,
+        822.6,
+        2293.2
+      ],
+      "valid_pixels": 82908,
+      "masked_pixels": 0,
+      "exact_pct": 83.03,
+      "max_channel_delta_gt_8_pct": 12.02,
+      "max_channel_delta_gt_32_pct": 11.0
+    },
+    {
+      "page": "home",
+      "roi": "Add button",
+      "anchor": [
+        "right",
+        "bottom"
+      ],
+      "logical_box": [
+        -77,
+        -85,
+        68,
+        65
+      ],
+      "android_px_box": [
+        849.0,
+        2013.0,
+        1053.0,
+        2208.0
+      ],
+      "harmony_px_box": [
+        876.7,
+        2052.5,
+        1073.9,
+        2241.0
+      ],
+      "valid_pixels": 39780,
+      "masked_pixels": 0,
+      "exact_pct": 2.4,
+      "max_channel_delta_gt_8_pct": 17.18,
+      "max_channel_delta_gt_32_pct": 3.51
+    },
+    {
+      "page": "menu",
+      "roi": "Expanded menu",
+      "anchor": [
+        "right",
+        "bottom"
+      ],
+      "logical_box": [
+        -213,
+        -252,
+        208,
+        171
+      ],
+      "android_px_box": [
+        441.0,
+        1512.0,
+        1065.0,
+        2025.0
+      ],
+      "harmony_px_box": [
+        482.3,
+        1568.2,
+        1085.5,
+        2064.1
+      ],
+      "valid_pixels": 320112,
+      "masked_pixels": 0,
+      "exact_pct": 65.38,
+      "max_channel_delta_gt_8_pct": 14.17,
+      "max_channel_delta_gt_32_pct": 6.96
+    },
+    {
+      "page": "settings",
+      "roi": "Settings header",
+      "anchor": [
+        "left",
+        "top"
+      ],
+      "logical_box": [
+        0,
+        0,
+        158,
+        56
+      ],
+      "android_px_box": [
+        0.0,
+        72.0,
+        474.0,
+        240.0
+      ],
+      "harmony_px_box": [
+        0.0,
+        139.0,
+        458.2,
+        301.4
+      ],
+      "valid_pixels": 78210,
+      "masked_pixels": 1422,
+      "exact_pct": 73.92,
+      "max_channel_delta_gt_8_pct": 13.82,
+      "max_channel_delta_gt_32_pct": 11.98
+    }
+  ]
+}

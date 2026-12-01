@@ -1,0 +1,98 @@
+[
+  {
+    "state": "Android - waiting for first frame",
+    "source": "05-android-viewer-waiting-loopback.png",
+    "sha256": "de4613c8a2763181d356dfbc6e0e76116747e770dfedf36316fdd0c4c8ae7e7f",
+    "image_size": [
+      1080,
+      2340
+    ],
+    "px_per_logical_unit": 3.0,
+    "toolbar_y_half_open": [
+      72,
+      240
+    ],
+    "toolbar_height_logical": 56.0,
+    "toolbar_rgb_mode": [
+      33,
+      33,
+      33
+    ],
+    "playback_background_sample": [
+      3,
+      450,
+      90,
+      550
+    ],
+    "playback_rgb_mode": [
+      0,
+      0,
+      0
+    ],
+    "back_glyph_sample": [
+      5,
+      105,
+      142,
+      209
+    ],
+    "back_glyph_min_channel": 140,
+    "back_glyph_ink_box_half_open": [
+      61,
+      133,
+      108,
+      179
+    ],
+    "back_glyph_ink_size_logical": [
+      15.67,
+      15.33
+    ]
+  },
+  {
+    "state": "Harmony HIP-AL00 - idle, not connected",
+    "source": "harmony-viewer-idle-no-connection.png",
+    "sha256": "011ecfbe2288f2f3c2b0b78e2dbc6f06508a70448bf16c337d89b345fe99b09c",
+    "image_size": [
+      1100,
+      2380
+    ],
+    "px_per_logical_unit": 2.9,
+    "toolbar_y_half_open": [
+      139,
+      301
+    ],
+    "toolbar_height_logical": 55.86,
+    "toolbar_rgb_mode": [
+      33,
+      33,
+      33
+    ],
+    "playback_background_sample": [
+      3,
+      450,
+      90,
+      550
+    ],
+    "playback_rgb_mode": [
+      0,
+      0,
+      0
+    ],
+    "back_glyph_sample": [
+      4,
+      170,
+      142,
+      274
+    ],
+    "back_glyph_min_channel": 140,
+    "back_glyph_ink_box_half_open": [
+      57,
+      209,
+      82,
+      248
+    ],
+    "back_glyph_ink_size_logical": [
+      8.62,
+      13.45
+    ]
+  }
+]
