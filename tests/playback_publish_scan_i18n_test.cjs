@@ -14,6 +14,15 @@ function catalog(locale) {
 }
 const en = catalog('base'), zh = catalog('zh_CN');
 
+test('the RTMP add button sits above the footer with a centered icon', () => {
+  const build = page('RtmpAddrs').split('  build() {')[1].split('  @Builder profileMenu')[0];
+  assert.match(build, /Stack\(\{ alignContent: Alignment.BottomEnd \}\) \{\s*if [^\n]+\{\s*Stack\(\{ alignContent: Alignment.Center \}\)/);
+  assert.doesNotMatch(build, /\.align\(Alignment.BottomEnd\)/);
+  assert.match(build, /\.contentEndOffset\(ADD_BUTTON_SIZE \+ ADD_BUTTON_MARGIN \+ 8\)/);
+  assert.match(build, /\.height\(ADD_BUTTON_SIZE\)\.padding\(0\)[\s\S]*?\.margin\(\{ right: ADD_BUTTON_MARGIN, bottom: ADD_BUTTON_MARGIN \}\)/);
+  assert.match(build, /\}\.layoutWeight\(1\)\.width\('100%'\)\s*Text\(this\.currentLabel\)/);
+});
+
 test('every scoped resource is present in both locales with matching format arguments', () => {
   const referenced = new Set();
   for (const [name, prefix] of [['Playback', 'arc_'], ['RtmpAddrs', 'pub_'], ['OnvifScan', 'scan_']]) {

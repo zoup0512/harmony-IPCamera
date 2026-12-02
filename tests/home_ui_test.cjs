@@ -66,15 +66,14 @@ test('scrolling down yields space; scrolling up restores add and never hides an 
   p.rowMenuId = 'x'; p.onPageHide(); assert.equal(p.rowMenuId, ''); assert.equal(p.adding, false);
 });
 
-test('layout reproduces the reference FAB overlap without covering the service label, and localizes all new labels', () => {
+test('the add button floats inside the list above the separate server button', () => {
   const build = source.slice(source.indexOf('  build()'));
-  assert.match(build, /Stack\(\{ alignContent: Alignment.BottomEnd \}\)[\s\S]*?this\.listArea\(\)[\s\S]*?\.layoutWeight\(1\)[\s\S]*?this\.serviceBar\(\)[\s\S]*?this\.fab\(\)/);
-  // 1080px / 480 dpi reference: FAB centre (951, 2109), service divider y=2103, nav area starts y=2268.
-  assert.match(source, /FAB_SIZE = 56;/); assert.match(source, /FAB_RIGHT = 15;/);
-  assert.match(source, /FAB_BOTTOM = 25;/); assert.match(source, /SERVICE_HEIGHT = 54;/);
-  assert.match(source, /right: FAB_RIGHT \+ FAB_SIZE \+ 6/);
-  assert.match(source,/\.contentEndOffset\(FAB_SIZE \+ FAB_BOTTOM/);
+  assert.match(build, /Stack\(\{ alignContent: Alignment.BottomEnd \}\) \{\s*this\.listArea\(\)\s*if \(!this\.fabHidden\) \{ this\.fab\(\) \}\s*\}[^\n]*\s+this\.serviceBar\(\)/);
+  assert.match(source, /\.contentEndOffset\(FAB_SIZE \+ FAB_MARGIN \+ 8\)/);
   assert.match(source,/onScrollStop\(\(\) => \{ this\.fabHidden = false/);
+});
+
+test('add choices use the expected actions and all home labels are localized', () => {
   const choices = source.slice(source.indexOf('  addChoices()'), source.indexOf('  fab()'));
   assert.match(choices, /home_ui_add_onvif[\s\S]*?pages\/OnvifScan[\s\S]*?home_ui_add_ip[\s\S]*?startEditor[\s\S]*?home_ui_scan_unavailable[\s\S]*?this\.canScan[\s\S]*?this\.scan\(\)/);
   for (const asset of ['home_ui_empty','home_ui_camera']) {

@@ -7,6 +7,9 @@ import { RtmpConfig, RtmpProfile, readProfiles, makeProfile, endpointLabel, edit
 import { HM_BG, HM_BRAND, HM_CARD, HM_FILL, HM_ON_BRAND, HM_POPUP, HM_TEXT, HM_TEXT_SECONDARY, HM_TEXT_TERTIARY, HM_TITLE_BAR_HEIGHT, hmInput, hmPrimaryButton, hmSecondaryButton } from '../components/HarmonyTheme';
 import { MgrIcon, MgrMore, MgrToolbar } from '../components/MgrToolbar';
 
+const ADD_BUTTON_SIZE = 56;
+const ADD_BUTTON_MARGIN = 16;
+
 interface AddressRow {
   id: string;
   index: number;
@@ -207,11 +210,13 @@ struct RtmpAddrs {
             enabledAction: this.ready, action: () => { this.searching = true; } })
         }
       }
-      Stack({ alignContent: Alignment.Center }) {
+      Stack({ alignContent: Alignment.BottomEnd }) {
         if (!this.ready || this.visibleRows().length === 0) {
-          Text(!this.ready ? $r('app.string.pub_unavailable') :
-            (this.rows.length ? $r('app.string.mgr_ui_no_matches') : $r('app.string.pub_empty')))
-            .fontSize(18).fontColor(HM_TEXT_SECONDARY).textAlign(TextAlign.Center).margin(20)
+          Stack({ alignContent: Alignment.Center }) {
+            Text(!this.ready ? $r('app.string.pub_unavailable') :
+              (this.rows.length ? $r('app.string.mgr_ui_no_matches') : $r('app.string.pub_empty')))
+              .fontSize(18).fontColor(HM_TEXT_SECONDARY).textAlign(TextAlign.Center)
+          }.width('100%').height('100%').padding(20)
         } else {
           List({ space: 12 }) {
             ForEach(this.visibleRows(), (row: AddressRow) => {
@@ -231,15 +236,17 @@ struct RtmpAddrs {
                 .bindContextMenu(this.profileMenu(row.index), ResponseType.LongPress)
               }
             }, (row: AddressRow) => row.id)
-          }.width('100%').height('100%').padding({ left: 16, right: 16 }).contentStartOffset(8).contentEndOffset(82)
+          }.width('100%').height('100%').padding({ left: 16, right: 16 })
+            .contentStartOffset(8).contentEndOffset(ADD_BUTTON_SIZE + ADD_BUTTON_MARGIN + 8)
             .edgeEffect(EdgeEffect.Spring)
         }
         if (this.ready) {
           Button({ type: ButtonType.Circle }) {
-            SymbolGlyph($r('sys.symbol.plus')).fontSize(24).fontColor([HM_ON_BRAND])
-          }.width(56).height(56).backgroundColor(HM_BRAND).shadow(ShadowStyle.OUTER_DEFAULT_MD).align(Alignment.BottomEnd)
-          .margin({ right: 10, bottom: 18 }).accessibilityText($r('app.string.pub_add'))
-          .onClick(() => { this.clearEditor(); this.editorOpen = true; })
+            SymbolGlyph($r('sys.symbol.plus')).fontSize('24vp').fontColor([HM_ON_BRAND]).accessibilityLevel('no')
+          }.width(ADD_BUTTON_SIZE).height(ADD_BUTTON_SIZE).padding(0).backgroundColor(HM_BRAND)
+            .shadow(ShadowStyle.OUTER_DEFAULT_MD)
+            .margin({ right: ADD_BUTTON_MARGIN, bottom: ADD_BUTTON_MARGIN }).accessibilityText($r('app.string.pub_add'))
+            .onClick(() => { this.clearEditor(); this.editorOpen = true; })
         }
       }.layoutWeight(1).width('100%')
       Text(this.currentLabel).width('100%').fontSize(12).fontColor(HM_TEXT_SECONDARY)

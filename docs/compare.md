@@ -22,7 +22,7 @@
 | 18 | RTSP     | RTSP 服务、H.264/H.265 视频、AAC 音频    | ✅ 已实现           | 有真实协议处理、SDP 和媒体发送，不是测试地址或占位实现。     |
 | 19 | RTSP     | RTP over TCP、UDP、RTCP                  | ✅ 已实现 | RTSP 音视频支持 UDP 或 TCP interleaved；绑定并通告真实 RTP/RTCP 端口或通道，为各 SSRC 生成带 NTP/RTP 时钟及计数的 RTCP SR/SDES。已覆盖双栈回环，不等于实现了全部可选 RTP 反馈扩展。 |
 | 20 | 认证     | HTTP、RTSP 用户名密码                    | ✅ 已实现 | 服务端对 HTTP 和 RTSP 读流/控制按单账号 Basic 鉴权，RTSP OPTIONS 可匿名探测。HTTP 默认不接受查询串密码；仅用户主动确认开启兼容选项后，GET /video 可接受旧 pw 参数，控制、抓拍、归档和 FLV 不接受。Basic 不是传输加密。 |
-| 21 | RTMP     | RTMP 音视频推流                          | ✅ 已实现 | 按事务 ID 等待 connect 和 createStream，使用服务端分配的 stream ID，收到 NetStream.Publish.Start 才报告成功。支持 AVC/AAC 和增强 RTMP 的 HEVC；不将传输 ACK 当作发布成功。 |
+| 21 | RTMP     | RTMP 音视频推流                          | ✅ 已实现 | 按事务 ID 等待 connect 和 createStream，使用服务端分配的 stream ID，收到 NetStream.Publish.Start 才报告成功。支持 AVC/AAC 和增强 RTMP 的 HEVC；不将传输 ACK 当作发布成功。**2026-11-30 已用外部 RTMP 服务器实测 Harmony 真机推流并从服务器拉流解码，见下文 RTMP 推流真机验证。** |
 | 22 | RTMP     | RTMPS 等其他推流协议                     | 🟡 有条件实现 | 支持 `rtmps://` 发布。系统 TLS 验证信任链并精确匹配 URL 的 DNS/IP SAN 后，发布器才获得一次性进程内管道；须收到 RTMP 发布确认才显示成功。证书不符不发送流密钥、不回退明文。已用 API 24 模拟器与本机 TLS 对端验证 H.264/AAC；不是所有推流协议或 RTMPS 拉流。2026-12-01 真机（JUY-AL50）：服务端放行 1936 后，`rtmps://live.razor123.site:1936/live/` 完成 TLS 1.3、证书/SAN 和 RTMP 发布，SRS HTTPS FLV/HLS 可用；无端口的 `rtmps://.../live/` 走 443（Caddy HTTPS），RTMP 握手收到 HTTP 400，必须显式 `:1936`。仍不支持 RTMPS 拉流。 |
 | 23 | RTMP     | 推流地址列表、选择、保存                 | ✅ 已实现 | 可按名称增删改选，支持完整 URL 或地址加 stream key，兼容旧记录；从管理页返回后刷新选中项。管理页遮盖密钥，偏好存储不能视作加密。 |
 | 24 | RTMP     | 推流失败、断线自动重试                   | ✅ 已实现 | 可识别的网络故障按 1、2、4、8 秒最多重试四次。明确的鉴权/协议拒绝不重试；用户停止、换址、停服取消等待，不在页面隐藏期间新建发布连接。 |
@@ -118,6 +118,21 @@
 | UI 对照 | 首页/设置/服务页 | 首页/设置/服务页/访问地址/OSD/相机/采集与录像/录像回放 | 见 `docs/ui/fullrun/` 截图 |
 
 其他确认：网页控制台密码策略在真机 UX 生效（弱密码拒绝启动并给出文案，#20）；Harmony 停止服务后网页控制台一并停止，重启服务后需手动重开，Android 的 HTTP 随服务自启——这一行为差异未单列条目。范围说明：本轮两台真机的结论只覆盖上述场景，不外推到未列出的镜头组合、分辨率或网络路径。
+
+### RTMP 推流真机验证（2026-11-30）
+
+两台真机依次向同一外部 RTMP 服务器（SRS，`rtmp://124.220.35.87/live/`，流密钥 `livestream?secret=…`）推送，PC 从服务器 `http://124.220.35.87:8080/live/livestream.flv?secret=…` 拉流并用 ffprobe/ffmpeg 解析、抓帧。两台设备不能同时占用同一流名，故逐台验证、每台结束即停推。
+
+| 项目 | Android（BKL-AL20） | Harmony（JUY-AL50） |
+| --- | --- | --- |
+| 推流入口 | 服务页勾选「RTMP推流」 | 服务页 → RTMP → 开启推流 |
+| 服务器返回 | HTTP-FLV 200；12 s 采样 560 个音频包 + 36 个视频包 | HTTP-FLV 200；6 s 采样 H.264 视频持续输出 |
+| 编码参数 | H.264 Constrained Baseline 640×480 + AAC-LC 48 kHz 单声道 | H.264 High 640×480 约 30 fps（未开麦，无音轨） |
+| 画面核验 | 解码帧含 Android OSD（时间、电量 69% USB、后置镜头 78.5°），存在轻微色彩异常 | 解码帧含 Harmony OSD（时间、BAT:94%、device/1、自定义文字） |
+
+Android 还原版另有两点实现约束：① 只勾「RTMP推流」而不开 RTSP 服务器时，仅首关键帧和音频上推、随后视频停止；同时开启 RTSP 服务器后视频持续输出。② 该版本 `rtsp_format` 存 `0`（界面显示 "H.264 + AAC"）时实际按 HEVC 编码，RTMP 发布器为 H.264 专用，视频帧被丢弃；改为 `1` 后编码为 H.264，RTMP 正常。Harmony 端不依赖 RTSP 服务，也不需要切换编码即可推送。
+
+推流结束后两机均已停止推送；服务器侧已无发布者。样本与截图在 `docs/ui/fullrun/rtmp_*`。
 
 ## 本轮验收与后置测试
 

@@ -12,9 +12,7 @@ import { HM_BG, HM_BRAND, HM_BRAND_TINT, HM_CARD, HM_FILL, HM_ICON_BUTTON, HM_MA
 // A process launch preference, not an on-resume or every-navigation preference.
 let checkedAutoStart = false;
 const FAB_SIZE = 56;
-// The Android widget's shadow insets add to main.xml's 10/18dp layout margins.
-const FAB_RIGHT = 15;
-const FAB_BOTTOM = 25;
+const FAB_MARGIN = 16;
 const SERVICE_HEIGHT = 54;
 
 @Entry
@@ -375,14 +373,14 @@ struct Devices {
           }
         }.width('100%').padding(32)
       }.width('100%').height('100%').align(Alignment.Center)
-        .contentEndOffset(this.loadFailed ? FAB_SIZE + FAB_BOTTOM : 0)
+        .contentEndOffset(this.loadFailed ? FAB_SIZE + FAB_MARGIN : 0)
     } else {
       List({ space: 12 }) {
         ForEach(this.matches(), (item: DeviceItem) => {
           ListItem() { this.deviceRow(item) }
         }, (item: DeviceItem) => JSON.stringify(item))
       }.width('100%').height('100%').padding({ left: 16, right: 16 }).edgeEffect(EdgeEffect.Spring)
-        .contentStartOffset(4).contentEndOffset(FAB_SIZE + FAB_BOTTOM - SERVICE_HEIGHT + 8)
+        .contentStartOffset(4).contentEndOffset(FAB_SIZE + FAB_MARGIN + 8)
         .onScrollIndex((first: number) => this.onListPosition(first))
         .onScrollStop(() => { this.fabHidden = false; })
     }
@@ -424,7 +422,7 @@ struct Devices {
     Button({ type: ButtonType.Circle }) {
       this.icon(this.adding ? $r('sys.symbol.xmark') : $r('sys.symbol.plus'), 24, HM_ON_BRAND)
     }.width(FAB_SIZE).height(FAB_SIZE).padding(0).backgroundColor(HM_BRAND).shadow(ShadowStyle.OUTER_DEFAULT_MD)
-      .margin({ right: FAB_RIGHT, bottom: FAB_BOTTOM })
+      .margin({ right: FAB_MARGIN, bottom: FAB_MARGIN })
       .accessibilityText(this.adding ? $r('app.string.home_ui_close_add') : $r('app.string.dm_add_device'))
       .onClick(() => { this.adding = !this.adding; })
       .bindPopup(this.adding, { builder: this.addChoices, placement: Placement.TopRight, targetSpace: 12,
@@ -447,27 +445,23 @@ struct Devices {
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           }
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-      }.width('100%').padding({ left: 16, right: FAB_RIGHT + FAB_SIZE + 6, top: 8, bottom: 8 })
+      }.width('100%').padding({ left: 16, right: 16, top: 8, bottom: 8 })
     }.width('100%').height('auto').constraintSize({ minHeight: SERVICE_HEIGHT }).padding(0)
       .borderRadius({ topLeft: 24, topRight: 24 }).backgroundColor(HM_CARD).shadow(ShadowStyle.OUTER_DEFAULT_XS)
       .accessibilityText($r('app.string.home_ui_local_service')).onClick(() => this.open('pages/Index'))
   }
 
   build() {
-    // Keep the default system/keyboard safe area. The 56vp FAB straddles the top edge of the
-    // service bar; only trailing, unlabelled bar space is covered.
     Column() {
       if (this.editing) {
         Scroll() { this.editor() }.width('100%').height('100%').align(Alignment.TopStart)
       } else {
         this.homeToolbar()
         Stack({ alignContent: Alignment.BottomEnd }) {
-          Column() {
-            Stack() { this.listArea() }.layoutWeight(1).width('100%').clip(true)
-            this.serviceBar()
-          }.height('100%').width('100%')
+          this.listArea()
           if (!this.fabHidden) { this.fab() }
-        }.layoutWeight(1).width('100%')
+        }.layoutWeight(1).width('100%').clip(true)
+        this.serviceBar()
       }
     }.width('100%').height('100%').backgroundColor(HM_BG).enabled(!this.busy)
       .onAreaChange((_old: Area, area: Area) => {
