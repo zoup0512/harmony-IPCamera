@@ -51,6 +51,9 @@ class CameraResizeTest(unittest.TestCase):
     def test_capture_orientation(self):
         subprocess.run([self.exe, 'capture-orientation'], check=True, timeout=30)
 
+    def test_orientation_without_pixel_surface(self):
+        subprocess.run([self.exe, 'encoder-surface-probe'], check=True, timeout=30)
+
     def test_rotated_osd_hevc(self):
         subprocess.run([self.exe, 'osd-hevc'], check=True, timeout=30)
 

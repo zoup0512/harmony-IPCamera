@@ -1,8 +1,6 @@
 #include "camera_streamer.h"
 
 #include <chrono>
-#include <cstdio>
-#include <cstdlib>
 #include <cstring>
 
 #include <hilog/log.h>
@@ -29,11 +27,15 @@ void LogErr(const char* what, int err) {
   OH_LOG_Print(LOG_APP, LOG_ERROR, LOG_DOMAIN, LOG_TAG, "%{public}s err=%{public}d", what, err);
 }
 
-// Last rotation the OSD pipeline derived from the preview surface. Recordings
-// in the raw (surface) path use it as MP4 rotation metadata so players show
-// them upright; the OSD path needs no metadata because its pixels are already
-// rotated before encoding.
-std::atomic<int> g_lastKnownRotation{0};
+CaptureRotation LensPreviewRotation(Camera_PreviewOutput* output) {
+  Camera_ImageRotation angle{};
+  auto err = OH_PreviewOutput_GetPreviewRotationWithoutDisplayRotation(output, &angle);
+  if (err == CAMERA_OK && angle < 360 && angle % 90 == 0 && static_cast<int>(angle) >= 0) {
+    return static_cast<CaptureRotation>(angle);
+  }
+  LogErr("Preview rotation unavailable", err);
+  return CaptureRotation::Auto;
+}
 
 }  // namespace
 
@@ -186,7 +188,6 @@ void CameraStreamer::Cleanup() {
   if (window_) OH_NativeWindow_DestroyNativeWindow(window_);
   window_ = nullptr;
   encW_ = encH_ = 0;
-  orientation_ = 0;
   // Producer and codec callbacks have stopped. Neither an unconsumed NV12
   // frame nor a queued input index belongs to the next encoder.
   std::lock_guard<std::mutex> lk(pendingMu_);
@@ -218,6 +219,33 @@ bool CameraStreamer::Start(int width, int height, int bitrate, const char* mimeT
   return StartRun(config, std::move(sink), std::move(onError), true);
 }
 
+Camera_ErrorCode CameraStreamer::ConfigureOutputs(const Camera_Profile& profile,
+                                                 uint64_t surfaceId, uint64_t uiSurfaceId) {
+  auto err = OH_CaptureSession_BeginConfig(session_);
+  if (err != CAMERA_OK) return err;
+  if (preview_) {
+    // The lens reported zero correction. Replace the temporary pixel input
+    // with the encoder surface before any preview output has started.
+    err = OH_CaptureSession_RemovePreviewOutput(session_, preview_);
+    if (err != CAMERA_OK) return err;
+    OH_PreviewOutput_Release(preview_);
+    preview_ = nullptr;
+  } else {
+    err = OH_CaptureSession_AddInput(session_, input_);
+    if (err != CAMERA_OK) return err;
+  }
+  auto addOutput = [&](uint64_t id, Camera_PreviewOutput** out) -> Camera_ErrorCode {
+    auto result = OH_CameraManager_CreatePreviewOutput(manager_, &profile, std::to_string(id).c_str(), out);
+    if (result != CAMERA_OK) return result;
+    if (!*out) return CAMERA_INVALID_ARGUMENT;
+    return OH_CaptureSession_AddPreviewOutput(session_, *out);
+  };
+  err = addOutput(surfaceId, &preview_);
+  if (err == CAMERA_OK && uiSurfaceId) err = addOutput(uiSurfaceId, &previewUi_);
+  if (err == CAMERA_OK) err = OH_CaptureSession_CommitConfig(session_);
+  return err;
+}
+
 bool CameraStreamer::StartRun(RunConfig config, FrameSink sink, ErrorSink onError,
                               bool allowOsdFallback) {
   {
@@ -238,8 +266,13 @@ bool CameraStreamer::StartRun(RunConfig config, FrameSink sink, ErrorSink onErro
     Cleanup();
     return false;
   };
-  const Camera_Device* chosen = nullptr;
   Camera_Profile profile{};
+  CaptureOrientation pixels = config.orientation;
+  bool probeEncoderSurface = false;
+  bool requestCbr = false;
+  if (!CheckEncoderChoice(config.mime, config.encoderName, config.avcProfile, config.bitrate, requestCbr)) {
+    return fail("Unsupported encoder, bitrate or AVC profile", CAMERA_INVALID_ARGUMENT);
+  }
   if (!useDual) {
     if (err != CAMERA_OK || !manager_) return fail("GetCameraManager", err);
     const char* step = nullptr;
@@ -248,14 +281,38 @@ bool CameraStreamer::StartRun(RunConfig config, FrameSink sink, ErrorSink onErro
     const Camera_Profile* exact = lists.Exact(width, height);
     if (!exact) return fail("Unsupported preview resolution " + std::to_string(width) + "x" +
                             std::to_string(height), CAMERA_INVALID_ARGUMENT);
-    chosen = lists.Device();  // borrowed through CreateCameraInput
     profile = *exact;
-    config.deviceId = chosen->cameraId;
+    config.deviceId = lists.Device()->cameraId;
+    err = OH_CameraManager_CreateCameraInput(manager_, lists.Device(), &input_);
+    if (err != CAMERA_OK || !input_) return fail("CreateCameraInput", err);
+    const bool supportsVideo = lists.SupportsVideoPreview(profile);
+    lists.Free();
+    err = OH_CameraInput_Open(input_);
+    if (err != CAMERA_OK) return fail("CameraInputOpen (permission?)", err);
+    err = OH_CameraManager_CreateCaptureSession(manager_, &session_);
+    if (err != CAMERA_OK || !session_) return fail("CreateCaptureSession", err);
+    videoFpsAvailable_ = supportsVideo && OH_CaptureSession_SetSessionMode(session_, NORMAL_VIDEO) == CAMERA_OK;
+    if (pixels.rotation == CaptureRotation::Auto && config.autoRotation == CaptureRotation::Auto) {
+      // CameraKit can resolve the actual lens only after its output is bound.
+      // This same surface receives the frames if they need to be rotated.
+      osd_ = std::make_unique<OsdPipeline>();
+      const uint64_t preparedSurface = osd_->PrepareCameraSurface();
+      if (preparedSurface) {
+        err = ConfigureOutputs(profile, preparedSurface, 0);
+        if (err != CAMERA_OK) return fail("CaptureSessionConfig", err);
+        config.autoRotation = LensPreviewRotation(preview_);
+      } else {
+        if (pixels.mirror || (config.osd && !allowOsdFallback)) return fail("Prepare camera surface", CAMERA_INVALID_ARGUMENT);
+        // A device that cannot allocate a CPU surface can still stream an
+        // upright frame directly. Check its actual output before publishing.
+        probeEncoderSurface = true;
+        pixels.rotation = CaptureRotation::Deg0;
+        config.osd = false;
+        osd_.reset();
+      }
+    }
   }
-  bool requestCbr = false;
-  if (!CheckEncoderChoice(config.mime, config.encoderName, config.avcProfile, config.bitrate, requestCbr)) {
-    return fail("Unsupported encoder, bitrate or AVC profile", CAMERA_INVALID_ARGUMENT);
-  }
+  if (pixels.rotation == CaptureRotation::Auto) pixels.rotation = config.autoRotation;
   encoder_ = config.encoderName.empty() ? OH_VideoEncoder_CreateByMime(config.mime.c_str()) :
       OH_VideoEncoder_CreateByName(config.encoderName.c_str());
   if (!encoder_) return fail("CreateVideoEncoder", 0);
@@ -272,10 +329,13 @@ bool CameraStreamer::StartRun(RunConfig config, FrameSink sink, ErrorSink onErro
   // codec expect CPU input instead). The OSD pipeline only touches the camera,
   // so starting it here is independent of the encoder configuration below.
   uint64_t cameraSurfaceId = 0;
-  bool osdOwnsPreview = false;
-  const bool requirePixels = config.orientation.RequiresPixels();
+  // A fixed 0 also owns the preview so CameraKit cannot apply its display
+  // transform there. If the lens query fails, Auto can use the UI transform.
+  const bool needsAutoCorrection = pixels.rotation == CaptureRotation::Auto
+      ? config.previewId != 0 : pixels.rotation != CaptureRotation::Deg0;
+  const bool requirePixels = config.orientation.RequiresPixels() || needsAutoCorrection;
   if (config.osd || useDual || requirePixels) {
-    osd_ = std::make_unique<OsdPipeline>();
+    if (!osd_) osd_ = std::make_unique<OsdPipeline>();
     if (useDual) {
       dual_ = std::make_unique<DualCameraCapture>();
       osd_->SetPreOverlay([capture = dual_.get()](uint8_t* frame, size_t bytes, int w, int h) {
@@ -309,18 +369,11 @@ bool CameraStreamer::StartRun(RunConfig config, FrameSink sink, ErrorSink onErro
         [](const std::string& err) {
           OH_LOG_Print(LOG_APP, LOG_ERROR, LOG_DOMAIN, LOG_TAG, "osd: %{public}s",
                        err.c_str());
-        }, config.orientation);
+        }, pixels);
     if (ok && cameraSurfaceId != 0) {
-      osdOwnsPreview = config.previewId != 0;
-      if (!allowOsdFallback && osdOwnsPreview && !osd_->SetUiSurface(config.previewId)) {
+      if (!allowOsdFallback && config.previewId && !osd_->SetUiSurface(config.previewId)) {
         return fail("Restore OSD preview", CAMERA_INVALID_ARGUMENT);
       }
-      // Never feed a user's baked-in angle into a later raw recording.
-      if (!useDual && config.previewId && config.orientation.rotation == CaptureRotation::Auto) {
-        g_lastKnownRotation.store(osd_->rotation());
-      }
-      // Already-rotated pixels: rotation metadata would double-rotate.
-      orientation_.store(0);
       OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
                    "OSD CPU pipeline active, buffer-mode encoder rot=%{public}d "
                    "out=%{public}dx%{public}d (camera surface %{public}llu)",
@@ -331,7 +384,7 @@ bool CameraStreamer::StartRun(RunConfig config, FrameSink sink, ErrorSink onErro
       config.osd = false;  // Preserve the actual path on later reconfiguration.
       OH_LOG_Print(LOG_APP, LOG_ERROR, LOG_DOMAIN, LOG_TAG,
                    "OSD pipeline init failed, streaming without OSD");
-      osd_.reset();
+      osd_->ClearUiSurface();
       cameraSurfaceId = 0;
     }
   }
@@ -341,8 +394,6 @@ bool CameraStreamer::StartRun(RunConfig config, FrameSink sink, ErrorSink onErro
     // Rotated output: 90/270 swaps the encoder dimensions.
     encW = osd_->OutWidth();
     encH = osd_->OutHeight();
-  } else {
-    orientation_.store(g_lastKnownRotation.load());
   }
   encW_ = encW;
   encH_ = encH;
@@ -378,6 +429,22 @@ bool CameraStreamer::StartRun(RunConfig config, FrameSink sink, ErrorSink onErro
   }
   aerr = OH_VideoEncoder_Prepare(encoder_);
   if (aerr != AV_ERR_OK) return fail("EncoderPrepare", aerr);
+  if (!useDual && (!preview_ || !cameraSurfaceId)) {
+    uint64_t target = cameraSurfaceId;
+    if (!target && (OH_NativeWindow_GetSurfaceId(window_, &target) != 0 || !target)) {
+      return fail("Encoder surface id", CAMERA_INVALID_ARGUMENT);
+    }
+    err = ConfigureOutputs(profile, target, cameraSurfaceId ? 0 : config.previewId);
+    if (err != CAMERA_OK) return fail("CaptureSessionConfig", err);
+    if (probeEncoderSurface) {
+      const auto angle = LensPreviewRotation(preview_);
+      if (angle != CaptureRotation::Deg0 && angle != CaptureRotation::Auto) {
+        return fail("Camera rotation needs a pixel surface", CAMERA_INVALID_ARGUMENT);
+      }
+      config.autoRotation = CaptureRotation::Deg0;
+    }
+    if (!cameraSurfaceId) osd_.reset();  // Old output released its surface.
+  }
   bufferInput_ = cameraSurfaceId != 0;
   if (useDual) {
     // Overlapping cameras cannot be inferred from two single-camera profiles.
@@ -407,42 +474,16 @@ bool CameraStreamer::StartRun(RunConfig config, FrameSink sink, ErrorSink onErro
     config_ = std::move(config);
     return true;
   }
-  uint64_t surfaceId = cameraSurfaceId;
-  if (surfaceId == 0) {
-    OH_NativeWindow_GetSurfaceId(window_, &surfaceId);
-  }
-  char sidStr[32];
-  snprintf(sidStr, sizeof(sidStr), "%llu", static_cast<unsigned long long>(surfaceId));
-
-  err = OH_CameraManager_CreatePreviewOutput(manager_, &profile, sidStr, &preview_);
-  if (err != CAMERA_OK || preview_ == nullptr) return fail("CreatePreviewOutput", err);
-  err = OH_CameraManager_CreateCameraInput(manager_, chosen, &input_);
-  if (err != CAMERA_OK || input_ == nullptr) return fail("CreateCameraInput", err);
-  const bool supportsVideo = lists.SupportsVideoPreview(profile);
-  lists.Free();
-  err = OH_CameraInput_Open(input_);
-  if (err != CAMERA_OK) return fail("CameraInputOpen (permission?)", err);
-  err = OH_CameraManager_CreateCaptureSession(manager_, &session_);
-  if (err != CAMERA_OK || session_ == nullptr) return fail("CreateCaptureSession", err);
-  // CameraKit negotiates preview frame rates in video mode. A preview-only
-  // profile outside that mode can still stream with its default frame rate.
-  videoFpsAvailable_ = supportsVideo && OH_CaptureSession_SetSessionMode(session_, NORMAL_VIDEO) == CAMERA_OK;
-  err = OH_CaptureSession_BeginConfig(session_);
-  if (err == CAMERA_OK) err = OH_CaptureSession_AddInput(session_, input_);
-  if (err == CAMERA_OK) err = OH_CaptureSession_AddPreviewOutput(session_, preview_);
-  if (err == CAMERA_OK && config.previewId && !osdOwnsPreview) {
-    const std::string uiId = std::to_string(config.previewId);
-    err = OH_CameraManager_CreatePreviewOutput(manager_, &profile, uiId.c_str(), &previewUi_);
-    if (err == CAMERA_OK && !previewUi_) return fail("Create UI preview", CAMERA_INVALID_ARGUMENT);
-    if (err == CAMERA_OK) err = OH_CaptureSession_AddPreviewOutput(session_, previewUi_);
-  }
-  if (err == CAMERA_OK) err = OH_CaptureSession_CommitConfig(session_);
-  if (err != CAMERA_OK) return fail("CaptureSessionConfig", err);
   err = OH_PreviewOutput_Start(preview_);
   if (err != CAMERA_OK) return fail("PreviewOutputStart", err);
   if (previewUi_) {
     err = OH_PreviewOutput_Start(previewUi_);
     if (err != CAMERA_OK) return fail("UI preview start", err);
+  }
+  // Also latch the fallback from an unavailable lens query. A late preview
+  // or an encoder rebuild must keep the geometry of the current stream.
+  if (pixels.rotation == CaptureRotation::Auto) {
+    config.autoRotation = osd_ ? static_cast<CaptureRotation>(osd_->rotation()) : CaptureRotation::Deg0;
   }
   config_ = std::move(config);  // Commit only after all outputs started.
   ApplyCaptureControls();
@@ -542,6 +583,7 @@ bool CameraStreamer::SwitchFacing() {
   if (!IsRunning() || DualLayout()) return false;
   RunConfig next = config_;
   next.front = !next.front;
+  next.autoRotation = CaptureRotation::Auto;
   {
     CameraProfiles profiles(manager_);
     const char* step = nullptr;
@@ -570,8 +612,6 @@ bool CameraStreamer::AttachPreview(uint64_t surfaceId) {
     // re-attaches the camera output to the same surface.
     if (!osd_->SetUiSurface(surfaceId)) return false;
     config_.previewId = surfaceId;
-    // Attaching a surface does not change the run's baked rotation. In
-    // particular, don't publish that angle as raw MP4 metadata here.
     return true;
   }
   if (previewUi_ && config_.previewId == surfaceId) return true;

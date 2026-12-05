@@ -275,8 +275,10 @@ inline int OH_NativeImage_GetSurfaceId(OH_NativeImage*, uint64_t* out) {
   *out = 100;
   return 0;
 }
+inline bool rejectFrameListener = false;
 inline int OH_NativeImage_SetOnFrameAvailableListener(OH_NativeImage* image,
                                                       OH_OnFrameAvailableListener listener) {
+  if (rejectFrameListener) return -1;
   image->listener = listener;
   return 0;
 }

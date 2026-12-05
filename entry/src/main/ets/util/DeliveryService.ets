@@ -9,9 +9,14 @@ import { PlatformDialer } from './DeliverySocket';
 const pendingSnapshots = new Map<string, number>();
 const active = new Set<string>();
 const recent: string[] = [];
-let lastResult = '';
-export function lastDeliveryResult(): string { return lastResult; }
-function report(s: string): string { lastResult = s; return s; }
+let lastMailResult = '';
+let lastFtpResult = '';
+export function lastDeliveryResult(isMail: boolean): string { return isMail ? lastMailResult : lastFtpResult; }
+function report(isMail: boolean, message: string): string {
+  if (isMail) lastMailResult = message;
+  else lastFtpResult = message;
+  return message;
+}
 
 // Called once per motion episode. Not a picker or a scan. Only an issued, unique snapshot may be mailed.
 export async function deliveryMotionSnapshotPath(ctx: common.UIAbilityContext, stamp: string): Promise<string> {
@@ -77,7 +82,7 @@ export async function onDeliveryCompleted(ctx: common.UIAbilityContext, path: st
     if (pending !== version) return '';
   }
   if (active.has(path) || recent.includes(path)) return '';
-  if (active.size >= 4) return report('传输任务已满，已跳过本次事件；文件仍保留在本地');
+  if (active.size >= 4) return report(isMail, '传输任务已满，已跳过本次事件；文件仍保留在本地');
   active.add(path);
   let file: fileIo.File | undefined = undefined;
   try {
@@ -100,9 +105,9 @@ export async function onDeliveryCompleted(ctx: common.UIAbilityContext, path: st
     const dialer = new PlatformDialer(() => version === revision(isMail));
     if (smtp) await mail(dialer, smtp, part);
     if (upload) await ftp(dialer, upload, part);
-    return report(isMail ? '移动告警邮件已由服务器接受' : '录像已上传；本地文件保留');
+    return report(isMail, isMail ? '移动告警邮件已由服务器接受' : '录像已上传；本地文件保留');
   } catch (err) {
-    return report((isMail ? '告警邮件：' : '录像上传：') + safeFailure(err as Error));
+    return (isMail ? '告警邮件：' : '录像上传：') + report(isMail, safeFailure(err as Error));
   } finally {
     try { if (file) fileIo.closeSync(file); } finally { active.delete(path); }
   }

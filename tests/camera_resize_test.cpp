@@ -18,12 +18,13 @@ using Camera_TorchMode = int;
 enum { CAMERA_OK, CAMERA_INVALID_ARGUMENT, CAMERA_POSITION_BACK, CAMERA_POSITION_FRONT,
        CAMERA_FORMAT_YUV_420_SP };
 struct Camera_Manager {};
-struct Camera_Input {};
+struct Camera_Input { uint32_t mountDegrees; };
 enum Camera_FocusMode { FOCUS_MODE_MANUAL, FOCUS_MODE_CONTINUOUS_AUTO, FOCUS_MODE_AUTO, FOCUS_MODE_LOCKED };
 enum Camera_SceneMode { NORMAL_VIDEO };
 struct Camera_CaptureSession {
   Camera_FocusMode active = FOCUS_MODE_CONTINUOUS_AUTO;
-  bool video = false, configuring = false;
+  bool video = false, configuring = false, committed = false;
+  Camera_Input* input = nullptr;
 };
 struct Camera_Point { double x,y; };
 static bool rejectFocus;
@@ -40,9 +41,9 @@ int OH_CaptureSession_SetFocusPoint(Camera_CaptureSession*,Camera_Point p) {
   if (rejectFocus) return 1;
   lastPoint=p; return 0;
 }
-struct Camera_PreviewOutput { std::string id; bool video = false; };
+struct Camera_PreviewOutput { std::string id; bool video = false; Camera_CaptureSession* owner = nullptr; };
 struct Camera_Profile { int format; struct { uint32_t width, height; } size; };
-struct Camera_Device { const char* cameraId; int cameraPosition; };
+struct Camera_Device { const char* cameraId; int cameraPosition; uint32_t mountDegrees = 0; };
 struct Camera_OutputCapability { Camera_Profile** previewProfiles; unsigned previewProfilesSize; };
 struct Camera_FrameRateRange { unsigned min,max; };
 static Camera_Profile hd{CAMERA_FORMAT_YUV_420_SP,{1280,720}}, sd{CAMERA_FORMAT_YUV_420_SP,{640,480}},
@@ -50,7 +51,7 @@ static Camera_Profile hd{CAMERA_FORMAT_YUV_420_SP,{1280,720}}, sd{CAMERA_FORMAT_
 static Camera_Profile *rear[]{&hd,&odd,nullptr,&sd,&hdr,&hd}, *front[]{&fhd,&hd}, *secondary[]{&fhd};
 static Camera_Device devices[]{{"wide",CAMERA_POSITION_BACK},{"tele",CAMERA_POSITION_BACK},{"selfie",CAMERA_POSITION_FRONT}};
 static std::string opened, ui;
-static int outstandingLists, commitsToFail, osdStartsToFail, uiStartsToFail, windows;
+static int outstandingLists, commitsToFail, osdStartsToFail, uiStartsToFail, windows, cameraOpens;
 static bool enumerateFails;
 int OH_Camera_GetCameraManager(Camera_Manager** m) { *m=new Camera_Manager; return 0; }
 void OH_Camera_DeleteCameraManager(Camera_Manager* m) { assert(!outstandingLists); delete m; }
@@ -74,8 +75,10 @@ int OH_CameraManager_GetSupportedCameraOutputCapabilityWithSceneMode(Camera_Mana
   if (!videoProfileAvailable) return CAMERA_INVALID_ARGUMENT;
   return OH_CameraManager_GetSupportedCameraOutputCapability(m,d,c);
 }
-int OH_CameraManager_CreateCameraInput(Camera_Manager*,const Camera_Device* d,Camera_Input** p) { opened=d->cameraId; *p=new Camera_Input; return 0; }
-int OH_CameraInput_Open(Camera_Input*) { return 0; }
+int OH_CameraManager_CreateCameraInput(Camera_Manager*,const Camera_Device* d,Camera_Input** p) {
+  opened=d->cameraId; *p=new Camera_Input{d->mountDegrees}; return CAMERA_OK;
+}
+int OH_CameraInput_Open(Camera_Input*) { ++cameraOpens; return CAMERA_OK; }
 void OH_CameraInput_Release(Camera_Input* p) { delete p; }
 int OH_CameraManager_CreateCaptureSession(Camera_Manager*,Camera_CaptureSession** s) { *s=new Camera_CaptureSession; return 0; }
 int OH_CaptureSession_SetSessionMode(Camera_CaptureSession* s, Camera_SceneMode mode) {
@@ -83,10 +86,21 @@ int OH_CaptureSession_SetSessionMode(Camera_CaptureSession* s, Camera_SceneMode 
   s->video = true;
   return CAMERA_OK;
 }
-int OH_CaptureSession_BeginConfig(Camera_CaptureSession* s) { s->configuring = true; return 0; }
-int OH_CaptureSession_AddInput(Camera_CaptureSession*,Camera_Input*) { return 0; }
-int OH_CaptureSession_AddPreviewOutput(Camera_CaptureSession* s,Camera_PreviewOutput* p) { p->video=s->video; return 0; }
-int OH_CaptureSession_CommitConfig(Camera_CaptureSession*) { if (commitsToFail) { --commitsToFail; return 1; } return 0; }
+int OH_CaptureSession_BeginConfig(Camera_CaptureSession* s) {
+  assert(!s->configuring); s->configuring=true; s->committed=false; return CAMERA_OK;
+}
+int OH_CaptureSession_AddInput(Camera_CaptureSession* s,Camera_Input* input) { s->input=input; return CAMERA_OK; }
+int OH_CaptureSession_AddPreviewOutput(Camera_CaptureSession* s,Camera_PreviewOutput* p) {
+  assert(s->configuring && !p->owner); p->video=s->video; p->owner=s; return CAMERA_OK;
+}
+int OH_CaptureSession_RemovePreviewOutput(Camera_CaptureSession* s,Camera_PreviewOutput* p) {
+  assert(s->configuring && p->owner==s); p->owner=nullptr; return CAMERA_OK;
+}
+int OH_CaptureSession_CommitConfig(Camera_CaptureSession* s) {
+  assert(s->configuring);
+  if (commitsToFail) { --commitsToFail; return CAMERA_INVALID_ARGUMENT; }
+  s->committed=true; s->configuring=false; return CAMERA_OK;
+}
 void OH_CaptureSession_Release(Camera_CaptureSession* s) { delete s; }
 int OH_CameraManager_CreatePreviewOutput(Camera_Manager*,const Camera_Profile*,const char* id,Camera_PreviewOutput** p) {
   *p=new Camera_PreviewOutput{id}; return 0;
@@ -94,6 +108,17 @@ int OH_CameraManager_CreatePreviewOutput(Camera_Manager*,const Camera_Profile*,c
 int OH_PreviewOutput_Start(Camera_PreviewOutput* p) {
   if (p->id!="1" && p->id!="2") { ui=p->id; if (uiStartsToFail) { --uiStartsToFail; return 1; } }
   return 0;
+}
+enum Camera_ImageRotation : int {};
+static int rotationQueries;
+static bool rotationUnknown;
+static std::string rotationSurface;
+int OH_PreviewOutput_GetPreviewRotationWithoutDisplayRotation(Camera_PreviewOutput* output,Camera_ImageRotation* angle) {
+  assert(output->owner && output->owner->committed && output->owner->input);
+  rotationSurface=output->id;
+  ++rotationQueries;
+  if (rotationUnknown) return CAMERA_INVALID_ARGUMENT;
+  *angle=static_cast<Camera_ImageRotation>(output->owner->input->mountDegrees); return CAMERA_OK;
 }
 void OH_PreviewOutput_Stop(Camera_PreviewOutput*) {}
 void OH_PreviewOutput_Release(Camera_PreviewOutput* p) { delete p; }
@@ -213,11 +238,15 @@ namespace ipcam {
 struct OsdPipeline {
   using Sink=std::function<void(const uint8_t*,size_t)>;
   static inline Sink feed;
+  static inline int lastRotation;
+  static inline bool pixelSurfaceAvailable=true;
   int w=0,h=0,angle=0;
+  uint64_t PrepareCameraSurface() { return pixelSurfaceAvailable ? 2 : 0; }
   bool Start(int width,int height,uint64_t id,uint64_t* surface,Sink sink,std::function<void(const std::string&)>,
              CaptureOrientation orientation = {}) {
     if (osdStartsToFail) { --osdStartsToFail; return false; }
-    angle=orientation.Resolve(90); w=angle%180?height:width; h=angle%180?width:height;
+    angle=orientation.Resolve(id ? 90 : 0); lastRotation=angle;
+    w=angle%180?height:width; h=angle%180?width:height;
     ui=std::to_string(id); *surface=2; feed=sink; return true;
   }
   int rotation() const { return angle; } int OutWidth() const { return w; } int OutHeight() const { return h; }
@@ -287,34 +316,96 @@ static void TestCaptureOrientation() {
   expectedMime="video/avc";
   CameraStreamer c;
   c.SetVideoFormatCallback([](int w,int h){formats.emplace_back(w,h);});
-  auto start=[&](CaptureRotation r,bool mirror,bool text=false) {
-    return c.Start(1280,720,1876000,"video/avc",false,1234,74,text,{}, {}, {}, {}, -1,{r,mirror});
+  auto start=[&](CaptureRotation r,bool mirror,bool text=false,uint64_t preview=74) {
+    return c.Start(1280,720,1876000,"video/avc",false,1234,preview,text,{}, {}, {}, {}, -1,{r,mirror});
   };
   assert(!start(static_cast<CaptureRotation>(1),false) && !live);
+  devices[0].mountDegrees=90;
+  devices[2].mountDegrees=270;
+  // Cold start without overlays or a UI surface must encode an upright stream.
   expectedOsd=true;
-  assert(start(CaptureRotation::Auto,false,true) && c.Orientation()==0);
-  c.Stop();  // Auto fixture original rotation = 90, retained for raw metadata.
+  assert(start(CaptureRotation::Auto,false,false,0) && c.Orientation()==0);
+  assert(c.CaptureWidth()==1280 && c.CaptureHeight()==720 && formats.back()==Size(720,1280));
+  assert(OsdPipeline::lastRotation==90 && cameraOpens==1 && starts==1);
+  int firstStarts=starts;
+  assert(c.AttachPreview(74) && starts==firstStarts && ui=="74");
+  assert(c.SwitchFacing() && OsdPipeline::lastRotation==270 && c.Orientation()==0 && cameraOpens==2);
+  c.Stop();
+  assert(start(CaptureRotation::Auto,false,true) && OsdPipeline::lastRotation==90 && c.Orientation()==0);
+  c.Stop();
+  const int autoQueries=rotationQueries;
   for (auto r : {CaptureRotation::Deg0,CaptureRotation::Deg90,CaptureRotation::Deg180,CaptureRotation::Deg270}) {
     const bool swapped=static_cast<int>(r)%180!=0;
     assert(start(r,false) && c.Orientation()==0 && c.CaptureWidth()==1280 && c.CaptureHeight()==720);
+    assert(OsdPipeline::lastRotation==static_cast<int>(r));
     assert(formats.back()==(swapped?Size(720,1280):Size(1280,720)));
     assert(!start(CaptureRotation::Auto,false) && c.AttachPreview(75) && c.IsRunning());
     assert(c.ChangeResolution(640,480)==CameraStreamer::ResizeResult::Changed);
     assert(formats.back()==(swapped?Size(480,640):Size(640,480)) && c.Orientation()==0);
     c.Stop();
   }
+  assert(rotationQueries==autoQueries);
   for (auto r : {CaptureRotation::Auto,CaptureRotation::Deg0}) {
     osdStartsToFail=1; int prev=starts;
     assert(!start(r,r==CaptureRotation::Auto) && !live && !c.IsRunning() && starts==prev);
   }
+  osdStartsToFail=1;
+  assert(!start(CaptureRotation::Auto,false) && !c.IsRunning() && !live);
+  devices[0].mountDegrees=180;
+  assert(start(CaptureRotation::Auto,false) && OsdPipeline::lastRotation==180);
+  assert(formats.back()==Size(1280,720) && c.Orientation()==0);
+  c.Stop();
+  // An upright camera keeps the direct encoder surface and zero MP4 rotation,
+  // even after recording with a different lens or fixed correction.
+  devices[0].mountDegrees=0;
   expectedOsd=false;
-  assert(start(CaptureRotation::Auto,false) && c.Orientation()==90 && formats.back()==Size(1280,720));
+  assert(start(CaptureRotation::Auto,false) && c.Orientation()==0 && formats.back()==Size(1280,720));
   c.Stop(); expectedOsd=true;
   assert(start(CaptureRotation::Auto,true) && c.Orientation()==0); c.Stop();
+  // A newly opened headless camera with no orientation data must not pick up
+  // the last correction from another camera or use it as MP4 metadata.
+  CameraStreamer unknown;
+  unknown.SetVideoFormatCallback([](int w,int h){formats.emplace_back(w,h);});
+  expectedOsd=false;
+  rotationUnknown=true;
+  assert(unknown.Start(1280,720,1876000,"video/avc",true,1234,0,false,{},{}));
+  assert(unknown.Orientation()==0 && formats.back()==Size(1280,720));
+  const int headlessQueries=rotationQueries;
+  assert(unknown.AttachPreview(74) && formats.back()==Size(1280,720));
+  assert(unknown.ChangeResolution(1920,1080)==CameraStreamer::ResizeResult::Changed);
+  assert(formats.back()==Size(1920,1080) && rotationQueries==headlessQueries);
+  unknown.Stop();
+  expectedOsd=true;
+  assert(unknown.Start(1280,720,1876000,"video/avc",true,1234,74,false,{},{}));
+  assert(rotationQueries==headlessQueries+1);
+  assert(OsdPipeline::lastRotation==90 && unknown.Orientation()==0 && formats.back()==Size(720,1280));
+  unknown.Stop();
+}
+
+static void TestEncoderSurfaceProbe() {
+  using namespace ipcam;
+  CameraStreamer camera;
+  expectedMime="video/avc";
+  OsdPipeline::pixelSurfaceAvailable=false;
+  int frames=0, errors=0;
+  camera.SetVideoFormatCallback([](int w,int h){ formats.emplace_back(w,h); });
+  auto start=[&] {
+    return camera.Start(1280,720,1876000,"video/avc",false,1234,74,false,
+      [&](const uint8_t*,size_t,int64_t){ ++frames; }, [&](const std::string&){ ++errors; });
+  };
+  devices[0].mountDegrees=90;
+  assert(!start() && rotationQueries==1 && rotationSurface=="1");
+  assert(!camera.IsRunning() && !live && !starts && !frames && formats.empty() && errors==1);
+  devices[0].mountDegrees=0;
+  assert(start() && rotationQueries==2 && rotationSurface=="1" && camera.Orientation()==0);
+  assert(starts==1 && frames==1 && formats.back()==Size(1280,720) && ui=="74");
+  camera.Stop();
+  assert(!live && !windows && !outstandingLists);
 }
 
 int main(int argc,char** argv) {
   assert(argc==2);
+  if (std::string(argv[1])=="encoder-surface-probe") { TestEncoderSurfaceProbe(); return 0; }
   if (std::string(argv[1])=="capture-orientation") { TestCaptureOrientation(); return 0; }
   if (std::string(argv[1])=="dual-surface" || std::string(argv[1])=="dual-osd") {
     TestDualIntegration(std::string(argv[1])=="dual-osd"); return 0;
@@ -324,6 +415,7 @@ int main(int argc,char** argv) {
   using Result=Camera::ResizeResult;
   Camera camera;
   expectedOsd=std::string(argv[1])=="osd-hevc";
+  if (expectedOsd) for (auto& device : devices) device.mountDegrees=90;
   expectedMime=expectedOsd?"video/hevc":"video/avc";
   auto geometry=[&](int w,int h) { return expectedOsd?Size(h,w):Size(w,h); };
   int frames=0, errors=0;
@@ -371,9 +463,9 @@ int main(int argc,char** argv) {
   assert(camera.SwitchFacing() && opened=="selfie" && camera.AvailableResolutions()==frontSizes);
   int oldStarts=starts;
   assert(camera.ChangeResolution(640,480)==Result::Rejected && starts==oldStarts);
-  commitsToFail=1;  // target emitted a callback, then failed; rollback must announce ANOTHER epoch
+  commitsToFail=1;  // Only the restored configuration may publish an encoder format.
   assert(camera.ChangeResolution(1920,1080)==Result::Restored);
-  assert(starts==oldStarts+2 && formats[oldStarts]==geometry(1920,1080) && formats.back()==geometry(1280,720));
+  assert(starts==oldStarts+1 && formats.back()==geometry(1280,720));
   assert(opened=="selfie" && ui=="85" && camera.CaptureWidth()==1280 && camera.AvailableResolutions()==frontSizes);
   commitsToFail=2;
   assert(camera.ChangeResolution(1920,1080)==Result::Stopped && !camera.IsRunning());

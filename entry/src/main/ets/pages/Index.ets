@@ -2036,8 +2036,10 @@ RTSP: ${counts.rtsp}`,
     }.attributeModifier(hmCard)
     HmGroupTitle($r('app.string.srv_external'))
     Column() {
-      this.preference($r('sys.symbol.envelope'), $r('app.string.srv_delivery'), '',
-        () => router.pushUrl({ url: 'pages/Delivery' }), false)
+      this.preference($r('sys.symbol.envelope'), $r('app.string.addon_delivery_mail_title'), '',
+        () => router.pushUrl({ url: 'pages/Delivery', params: { channel: 'mail' } }))
+      this.preference($r('sys.symbol.folder'), $r('app.string.addon_delivery_ftp_title'), '',
+        () => router.pushUrl({ url: 'pages/Delivery', params: { channel: 'ftp' } }), false)
     }.attributeModifier(hmCard)
   }
 

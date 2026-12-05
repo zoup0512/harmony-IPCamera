@@ -26,10 +26,8 @@ namespace ipcam {
 class OsdPipeline;
 
 // Camera capture -> OH_AVCodec H.264/H.265 -> Annex-B frames.
-// With OSD disabled the camera preview output renders straight into the
-// encoder's producer surface; with OSD enabled an OsdPipeline intercepts the
-// frames, burns the text/watermark overlays in (CPU, YUV-domain) and feeds
-// the encoder. Encoded Annex-B is handed to the RtspServer via FrameSink.
+// Rotation, mirroring and overlays share a pixel path for preview and encoding.
+// Upright single-camera frames can go straight into the encoder surface.
 // Replaces the test pattern of the POC with real device camera content.
 class CameraStreamer {
  public:
@@ -48,7 +46,8 @@ class CameraStreamer {
              CaptureOrientation orientation = {});
   void Stop();
   bool IsRunning() const { return running_.load(); }
-  int Orientation() const { return orientation_.load(); }
+  // Encoded pixels already have their final orientation, including for MP4.
+  int Orientation() const { return 0; }
   // Encoder-facing dimensions: swapped for a 90/270 pixel rotation, regardless of OSD text.
   int EncodedWidth() const { return encW_; }
   int EncodedHeight() const { return encH_; }
@@ -108,6 +107,7 @@ class CameraStreamer {
     int avcProfile = -1;
     bool front = false, osd = false;
     CaptureOrientation orientation;  // Immutable across rebuilds of this run.
+    CaptureRotation autoRotation = CaptureRotation::Auto;  // Resolved for the selected lens.
     uint64_t previewId = 0;
     int dualLayout = 0;
     DualCameraPlan dualPlan;
@@ -116,6 +116,8 @@ class CameraStreamer {
     int focusMode = -1;          // -1: device default
   } config_;
   void ApplyCaptureControls();
+  Camera_ErrorCode ConfigureOutputs(const Camera_Profile& profile, uint64_t surfaceId,
+                                    uint64_t uiSurfaceId);
   bool StartRun(RunConfig config, FrameSink sink, ErrorSink onError, bool allowOsdFallback);
   ResizeResult ReplaceRun(const RunConfig& next);
   std::function<void(int, int)> formatSink_;
@@ -133,7 +135,6 @@ class CameraStreamer {
   std::vector<uint8_t> pendingFrame_;
   std::vector<FreeInput> freeInputs_;  // under pendingMu_, FIFO
   std::atomic<bool> running_{false};
-  std::atomic<int> orientation_{0};
   int encW_ = 0;  // encoder dimensions of the current run
   int encH_ = 0;
   FrameSink sink_;

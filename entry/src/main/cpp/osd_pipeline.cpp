@@ -385,6 +385,20 @@ void OsdPipeline::Fail(const char* what) {
   if (onError) onError(what);
 }
 
+uint64_t OsdPipeline::PrepareCameraSurface() {
+  if (image_) return cameraSurfaceId_;
+  // This queue supports camera NV12 buffers on devices where a plain
+  // OH_ConsumerSurface fails in the vendor gralloc on buffer reuse.
+  image_ = OH_NativeImage_Create(0, 0);
+  if (image_ && OH_NativeImage_AcquireNativeWindow(image_) &&
+      OH_NativeImage_GetSurfaceId(image_, &cameraSurfaceId_) == 0 && cameraSurfaceId_) {
+    return cameraSurfaceId_;
+  }
+  if (image_) OH_NativeImage_Destroy(&image_);
+  cameraSurfaceId_ = 0;
+  return 0;
+}
+
 bool OsdPipeline::Start(int reqWidth, int reqHeight, uint64_t uiSurfaceId,
                         uint64_t* cameraSurfaceId, FrameSink sink,
                         ErrorSink onError, CaptureOrientation orientation) {
@@ -396,7 +410,6 @@ bool OsdPipeline::Start(int reqWidth, int reqHeight, uint64_t uiSurfaceId,
     quit_ = false;
     ready_ = false;
     initOk_ = false;
-    cameraSurfaceId_ = 0;
   }
   if (reqWidth <= 0 || reqHeight <= 0 || (reqWidth & 1) != 0 ||
       (reqHeight & 1) != 0) {
@@ -489,28 +502,15 @@ bool OsdPipeline::Start(int reqWidth, int reqHeight, uint64_t uiSurfaceId,
     return false;
   }
 
-  // CPU-consumer surface. Created with OH_NativeImage_Create (same queue
-  // flavor the GL path used — the camera produces into it stably);
-  // OH_ConsumerSurface_Create + camera crashed in vendor gralloc metadata
-  // code inside BufferQueue::ReuseBuffer on this device, and
-  // OH_ConsumerSurface_SetDefaultUsage crashed the same path differently.
-  // We never bind the texture; consumption is purely via
-  // Acquire/ReleaseNativeWindowBuffer + OH_NativeBuffer_Map.
-  image_ = OH_NativeImage_Create(0, 0);
-  if (image_ == nullptr) {
-    Fail("NativeImage_Create failed");
-    return false;
-  }
-  OHNativeWindow* camWindow = OH_NativeImage_AcquireNativeWindow(image_);
-  if (camWindow == nullptr ||
-      OH_NativeImage_GetSurfaceId(image_, &cameraSurfaceId_) != 0) {
+  if (!PrepareCameraSurface()) {
     Fail("consumer surface id failed");
-    OH_NativeImage_Destroy(&image_);
-    image_ = nullptr;
     return false;
   }
   OH_OnFrameAvailableListener listener{this, &OsdPipeline::OnFrameAvailable};
-  OH_NativeImage_SetOnFrameAvailableListener(image_, listener);
+  if (OH_NativeImage_SetOnFrameAvailableListener(image_, listener) != 0) {
+    Fail("camera frame listener setup failed");
+    return false;
+  }
 
   try {
     thread_ = std::thread(&OsdPipeline::Run, this);
@@ -529,8 +529,8 @@ bool OsdPipeline::Start(int reqWidth, int reqHeight, uint64_t uiSurfaceId,
     presentCv_.notify_all();
     if (thread_.joinable()) thread_.join();
     if (previewThread_.joinable()) previewThread_.join();
-    OH_NativeImage_Destroy(&image_);
-    image_ = nullptr;
+    // CameraKit may already own an output on this surface. Stop releases
+    // the image after the caller detaches that output.
     ClearUiSurface();
     return false;
   }
@@ -566,6 +566,7 @@ void OsdPipeline::Stop() {
     OH_NativeImage_Destroy(&image_);
     image_ = nullptr;
   }
+  cameraSurfaceId_ = 0;
   stopped_ = false;
 }
 

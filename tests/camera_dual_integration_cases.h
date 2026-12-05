@@ -3,13 +3,15 @@
 // production CameraStreamer, not the separate pixel-layout/concurrency tests.
 static int dualAttempts, dualStartsToFail, dualWaitsToFail;
 static bool secondaryArrived;
+static int dualRotation;
+static Size dualSize;
 namespace ipcam {
 struct DualCameraCapture::State {};
 DualCameraCapture::DualCameraCapture() = default;
 DualCameraCapture::~DualCameraCapture() { assert(!dualProducers && !dualMockHook); }
 bool DualCameraCapture::Start(const DualCameraPlan& p, int layout, uint64_t surface, int rotation) {
   assert(!dualProducers && dualMockHook && OsdPipeline::feed);
-  assert(surface==2 && rotation==90 && live && live->prepared);
+  assert(surface==2 && rotation==dualRotation && live && live->prepared);
   assert(p.primaryId=="wide" && p.secondaryId=="selfie" && p.primaryType==0 && p.secondaryType==1);
   assert(p.width==8 && p.height==4 && p.secondaryWidth==4 && p.secondaryHeight==4);
   assert(layout>=1 && layout<=3);
@@ -20,7 +22,7 @@ bool DualCameraCapture::Start(const DualCameraPlan& p, int layout, uint64_t surf
   return true;
 }
 bool DualCameraCapture::Composite(uint8_t* frame, size_t bytes, int w, int h) {
-  assert(dualProducers && w==4 && h==8 && bytes==48);
+  assert(dualProducers && Size(w,h)==dualSize && bytes==48);
   if (!secondaryArrived) return false;
   frame[0]=0x42;
   return compositeReady=true;
@@ -28,10 +30,10 @@ bool DualCameraCapture::Composite(uint8_t* frame, size_t bytes, int w, int h) {
 bool DualCameraCapture::WaitForComposite(std::chrono::milliseconds timeout) {
   assert(timeout.count()>0 && !compositeReady);
   uint8_t frame[48]{};
-  assert(!dualMockHook(frame, sizeof(frame), 4, 8));
+  assert(!dualMockHook(frame, sizeof(frame), dualSize.first, dualSize.second));
   if (dualWaitsToFail) { --dualWaitsToFail; return false; }
   secondaryArrived=true;
-  assert(dualMockHook(frame, sizeof(frame), 4, 8));
+  assert(dualMockHook(frame, sizeof(frame), dualSize.first, dualSize.second));
   OsdPipeline::feed(frame, sizeof(frame));
   return compositeReady;
 }
@@ -43,6 +45,9 @@ static void TestDualIntegration(bool singleOsd) {
   using R=CameraStreamer::ResizeResult;
   CameraStreamer camera;
   expectedOsd=singleOsd;
+  dualRotation=singleOsd?90:0;
+  dualSize=singleOsd?Size(4,8):Size(8,4);
+  devices[0].mountDegrees=dualRotation;
   expectedMime="video/avc";
   hd.size={8,4};  // Tightly-packed upright mock frame fits in OH_AVBuffer.
   const DualCameraPlan plan{"wide","selfie",0,1,8,4,4,4};
@@ -64,11 +69,11 @@ static void TestDualIntegration(bool singleOsd) {
   int before=starts;
   dualWaitsToFail=1;
   assert(camera.SetDualLayout(1,&plan)==R::Restored && starts==before+1 && !dualMockHook);
-  assert(formats.back()==(singleOsd?Size(4,8):Size(8,4)) && errors==2);
+  assert(formats.back()==dualSize && errors==2);
   for (int layout=1;layout<=3;++layout) {
     namedEncoder.clear();
     assert(camera.SetDualLayout(layout,layout==1?&plan:nullptr)==R::Changed);
-    assert(camera.DualLayout()==layout && formats.back()==Size(4,8));
+    assert(camera.DualLayout()==layout && formats.back()==dualSize);
     assert(camera.CaptureWidth()==8 && camera.CaptureHeight()==4 && !camera.Orientation());
     assert(namedEncoder=="hw.enc" && live->fmt.value[OH_MD_KEY_PROFILE]==AVC_PROFILE_HIGH);
     before=starts;
@@ -85,7 +90,7 @@ static void TestDualIntegration(bool singleOsd) {
   returned.get();
   assert(pushed==pushedBefore);
   uint8_t latest[48]{};
-  assert(dualMockHook(latest,sizeof(latest),4,8));
+  assert(dualMockHook(latest,sizeof(latest),dualSize.first,dualSize.second));
   OsdPipeline::feed(latest,sizeof(latest));
   assert(pushed==pushedBefore+1 && held[0].attr.size==48 && held[0].bytes[0]==0x42);
   // A queued index of this encoder must be discarded by the transition, not reused.
@@ -97,13 +102,13 @@ static void TestDualIntegration(bool singleOsd) {
   commitsToFail=1;
   assert(camera.SetDualLayout(0,nullptr)==R::Restored && camera.DualLayout()==3 && ui=="85");
   assert(camera.SetDualLayout(0,nullptr)==R::Changed && !camera.DualLayout());
-  assert(formats.back()==(singleOsd?Size(4,8):Size(8,4)) && opened=="wide" && ui=="85");
+  assert(formats.back()==dualSize && opened=="wide" && ui=="85");
   assert(!dualMockHook && !dualProducers && (OsdPipeline::feed!=nullptr)==singleOsd);
   assert(camera.SetDualLayout(1,&plan)==R::Changed);
   dualWaitsToFail=2;
   assert(camera.SetDualLayout(2,&plan)==R::Restored && camera.DualLayout()==0);
   assert(opened=="wide" && ui=="85" && !dualProducers && !dualMockHook && !dualWaitsToFail);
-  assert(formats.back()==(singleOsd?Size(4,8):Size(8,4)));
+  assert(formats.back()==dualSize);
   dualWaitsToFail=1; commitsToFail=1;
   assert(camera.SetDualLayout(1,&plan)==R::Stopped && !camera.IsRunning() && !camera.DualLayout());
   assert(!dualMockHook && !dualProducers && !live && !windows && !outstandingLists && frames==starts);

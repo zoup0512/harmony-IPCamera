@@ -43,6 +43,10 @@ class OsdPipeline {
   OsdPipeline(const OsdPipeline&) = delete;
   OsdPipeline& operator=(const OsdPipeline&) = delete;
 
+  // May be called before Start to bind the selected camera and query its
+  // preview rotation before the encoder and local preview are sized.
+  uint64_t PrepareCameraSurface();
+
   // Creates the consumer surface, boots the worker thread and returns the
   // surface id the camera PreviewOutput must render into. Blocks until init
   // finished. uiSurfaceId (local XComponent preview, 0 = none) is adopted

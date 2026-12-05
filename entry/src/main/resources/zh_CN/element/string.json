@@ -190,7 +190,6 @@
     {"name": "srv_bold", "value": "加粗"},
     {"name": "srv_italic", "value": "斜体"},
     {"name": "srv_bold_italic", "value": "粗斜体"},
-    {"name": "srv_delivery", "value": "移动告警与 FTP 传输"},
     {"name": "srv_cloud", "value": "OneDrive 手动归档"},
     { "name": "dm_title", "value": "我的摄像头" },
     { "name": "dm_local_service", "value": "本机摄像服务" },

@@ -15,7 +15,7 @@
     {"name": "addon_delivery_to", "value": "收件邮箱（单个）"},
     {"name": "addon_delivery_mail_test", "value": "向上述收件人发送测试邮件（无附件）"},
     {"name": "addon_delivery_mail_save", "value": "保存 SMTP 配置"},
-    {"name": "addon_delivery_ftp_title", "value": "已完成录像上传"},
+    {"name": "addon_delivery_ftp_title", "value": "FTP 录像上传"},
     {"name": "addon_delivery_ftp_warning", "value": "普通 FTP 没有加密。账号、密码、文件内容均可能被监听或篡改。仅在可信网络使用自己的服务器；不扫描，不自动删除本地录像。单段最大 512 MiB。"},
     {"name": "addon_delivery_ftp_enabled", "value": "启用 FTP 上传"},
     {"name": "addon_delivery_ftp_host", "value": "FTP 主机名 / IPv4"},
@@ -26,7 +26,6 @@
     {"name": "addon_delivery_ftp_test", "value": "测试 FTP 登录和目录（不传文件）"},
     {"name": "addon_delivery_ftp_save", "value": "保存 FTP 配置"},
     {"name": "addon_delivery_back", "value": "返回"},
-    {"name": "addon_delivery_title", "value": "告警与上传"},
     {"name": "addon_delivery_reload", "value": "重新读取安全存储"},
     {"name": "addon_delivery_hint", "value": "默认关闭。测试使用当前输入并立即连接；只有保存后才会处理新的完成事件。不补传历史文件。"},
     {"name": "addon_delivery_saved_on", "value": "%s 已开启并保存。"},
@@ -57,7 +56,6 @@
     {"name": "addon_delivery_uploaded", "value": "录像已上传；本地文件保留"},
     {"name": "addon_delivery_reply", "value": "服务器拒绝请求（状态 %s）。"},
     {"name": "addon_delivery_failed", "value": "操作失败，请检查连接、设备解锁状态及文件权限"},
-    {"name": "addon_delivery_recent", "value": "最近事件"},
     {"name": "addon_delivery_recent_mail", "value": "最近告警邮件"},
     {"name": "addon_delivery_recent_ftp", "value": "最近录像上传"}
   ]

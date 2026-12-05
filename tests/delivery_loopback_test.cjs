@@ -224,6 +224,8 @@ test('service consumes only closed app media; rejects live, unissued, linked, ch
   ftpOn=true; busy=true; assert.match(await send(recording),/仍在写入/);busy=false;
   const vid=Buffer.alloc(7001,88);vid.write('ftyp',4);files.set(recording,vid);
   const [a,b]=await Promise.all([send(recording),send(recording)]);assert.match(a,/已上传/);assert.equal(b,'');assert.deepEqual(sent[1],vid);
+  assert.match(service.lastDeliveryResult(true), /已由服务器接受/);
+  assert.equal(service.lastDeliveryResult(false), a);
   const segment=recording.replace('.mp4','_2.mp4');files.set(segment,vid); changed=true;assert.match(await send(segment),/已更改/); changed=false;
   links=true; assert.match(await send(snapshot.replace('.bmp','.mp4')),/符号链接/);
   assert.equal(closed,3);assert.deepEqual(files.get(recording),vid);assert.deepEqual(files.get(snapshot),img);

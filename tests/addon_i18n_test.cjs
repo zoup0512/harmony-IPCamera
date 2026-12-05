@@ -79,5 +79,27 @@ test('unrecognized diagnostic text never reaches remote archive or delivery UI',
     lastDeliveryResult: () => '告警邮件：AUTH secret'});
   const delivery = new Delivery(); delivery.onPageShow();
   assert.deepEqual(delivery.recent, $r('app.string.addon_delivery_failed'));
-  assert.deepEqual(delivery.recentTitle, $r('app.string.addon_delivery_recent_mail'));
+});
+
+test('each delivery settings entry loads and displays only its own channel', async () => {
+  const home = source('pages/Index');
+  const layout = source('pages/Delivery');
+  assert.match(layout, /if \(this\.isMail\) \{ this\.smtpCard\(\) \} else \{ this\.ftpCard\(\) \}/);
+  for (const channel of ['mail', 'ftp']) {
+    const title = "app.string.addon_delivery_" + channel + "_title";
+    const row = home.slice(home.indexOf(title)).split('this.preference(')[0];
+    assert.ok(row.includes("url: 'pages/Delivery', params: { channel: '" + channel + "' }"));
+    const loads = [];
+    const Delivery = pageClass('Delivery', { $r, MailSettings: class {}, FtpSettings: class {},
+      loadMail: async () => { loads.push('mail'); return {}; }, loadFtp: async () => { loads.push('ftp'); return {}; },
+      lastDeliveryResult: isMail => isMail ? '移动告警邮件已由服务器接受' : '录像已上传；本地文件保留' });
+    const page = new Delivery();
+    page.getUIContext = () => ({ getRouter: () => ({ getParams: () => ({ channel }) }) });
+    page.aboutToAppear();
+    page.onPageShow();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(loads, [channel]);
+    assert.ok(page.ready);
+    assert.deepEqual(page.recent, $r(channel === 'mail' ? 'app.string.addon_delivery_mail_sent' : 'app.string.addon_delivery_uploaded'));
+  }
 });

@@ -5,6 +5,10 @@ import { lastDeliveryResult } from '../util/DeliveryService';
 import { HM_BG, HM_BRAND, HM_DIVIDER, HM_TEXT, HM_TEXT_SECONDARY } from '../components/HarmonyTheme';
 import { SettingsSection, SettingsToolbar, SettingsWarning, settingsAction, settingsField } from '../components/ExtensionSettings';
 
+interface DeliveryParams {
+  channel?: string;
+}
+
 // Only interpolate the numeric reply code, never server text, credentials or paths.
 function deliveryMessage(reason: string): Resource {
   switch (reason) {
@@ -39,6 +43,7 @@ function deliveryMessage(reason: string): Resource {
 @Entry
 @Component
 struct Delivery {
+  @State isMail: boolean = true;
   @State smtp: MailSettings = new MailSettings();
   @State upload: FtpSettings = new FtpSettings();
   @State mailEpoch: number = 0;
@@ -47,24 +52,29 @@ struct Delivery {
   @State ready: boolean = false;
   @State notice: ResourceStr = '';
   @State recent: ResourceStr = '';
-  @State recentTitle: Resource = $r('app.string.addon_delivery_recent');
   onPageShow(): void {
-    const result = lastDeliveryResult();
-    const mail = result.startsWith('告警邮件：');
-    const ftp = result.startsWith('录像上传：');
-    this.recentTitle = mail ? $r('app.string.addon_delivery_recent_mail') : ftp ? $r('app.string.addon_delivery_recent_ftp') : $r('app.string.addon_delivery_recent');
-    this.recent = result ? deliveryMessage(mail || ftp ? result.substring(result.indexOf('：') + 1) : result) : '';
+    const result = lastDeliveryResult(this.isMail);
+    this.recent = result ? deliveryMessage(result) : '';
   }
-  aboutToAppear(): void { this.load(); }
+  aboutToAppear(): void {
+    const params = this.getUIContext().getRouter().getParams() as DeliveryParams;
+    this.isMail = params?.channel !== 'ftp';
+    this.load();
+  }
   onBackPress(): boolean { return this.busy; }
   private async load(): Promise<void> {
     if (this.busy) return;
     this.busy = true;
     try {
-      this.smtp = await loadMail();
-      this.upload = await loadFtp();
-      this.mailEpoch++; this.ftpEpoch++;
+      if (this.isMail) {
+        this.smtp = await loadMail();
+        this.mailEpoch++;
+      } else {
+        this.upload = await loadFtp();
+        this.ftpEpoch++;
+      }
       this.ready = true;
+      this.notice = '';
     } catch (err) { this.notice = deliveryMessage(safeFailure(err as Error)); }
     finally { this.busy = false; }
   }
@@ -121,7 +131,6 @@ struct Delivery {
   @Builder
   smtpCard() {
     Column({ space: 10 }) {
-      SettingsSection($r('app.string.addon_delivery_mail_title'))
       Text($r('app.string.addon_delivery_mail_hint')).fontSize(14).fontColor(HM_TEXT_SECONDARY)
       Column({ space: 10 }) {
         this.field($r('app.string.addon_delivery_mail_host'), () => this.smtp.host, (v: string) => { this.destination(true, v, this.smtp.port); })
@@ -145,7 +154,6 @@ struct Delivery {
   @Builder
   ftpCard() {
     Column({ space: 10 }) {
-      SettingsSection($r('app.string.addon_delivery_ftp_title'))
       SettingsWarning($r('app.string.addon_delivery_ftp_warning'))
       Column({ space: 10 }) {
         this.field($r('app.string.addon_delivery_ftp_host'), () => this.upload.host, (v: string) => { this.destination(false, v, this.upload.port); })
@@ -179,7 +187,8 @@ struct Delivery {
   }
   build() {
     Column() {
-      SettingsToolbar({ title: $r('app.string.addon_delivery_title'), backLabel: $r('app.string.addon_delivery_back'), canGoBack: !this.busy })
+      SettingsToolbar({ title: this.isMail ? $r('app.string.addon_delivery_mail_title') : $r('app.string.addon_delivery_ftp_title'),
+        backLabel: $r('app.string.addon_delivery_back'), canGoBack: !this.busy })
       if (this.notice) { Text(this.notice).fontSize(16).width('100%').padding(12).fontColor(HM_TEXT) }
       if (!this.ready && !this.busy) {
         Button($r('app.string.addon_delivery_reload')).attributeModifier(settingsAction).onClick(() => { this.load(); })
@@ -188,13 +197,11 @@ struct Delivery {
         Column({ space: 12 }) {
           Text($r('app.string.addon_delivery_hint')).fontSize(14).fontColor(HM_TEXT_SECONDARY)
           if (this.recent) {
-            SettingsSection(this.recentTitle)
+            SettingsSection(this.isMail ? $r('app.string.addon_delivery_recent_mail') : $r('app.string.addon_delivery_recent_ftp'))
             Text(this.recent).fontSize(16).fontColor(HM_TEXT)
           }
           Divider().color(HM_DIVIDER)
-          this.smtpCard()
-          Divider().color(HM_DIVIDER)
-          this.ftpCard()
+          if (this.isMail) { this.smtpCard() } else { this.ftpCard() }
         }.alignItems(HorizontalAlign.Start).padding(16).width('100%')
       }.layoutWeight(1).width('100%').align(Alignment.TopStart)
     }.backgroundColor(HM_BG).width('100%').height('100%')

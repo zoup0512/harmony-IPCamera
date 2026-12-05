@@ -189,7 +189,6 @@
     {"name": "srv_bold", "value": "Bold"},
     {"name": "srv_italic", "value": "Italic"},
     {"name": "srv_bold_italic", "value": "Bold italic"},
-    {"name": "srv_delivery", "value": "Motion alerts and FTP"},
     {"name": "srv_cloud", "value": "OneDrive manual archive"},
     { "name": "dm_title", "value": "My cameras" },
     { "name": "dm_local_service", "value": "This device’s camera service" },

@@ -40,9 +40,13 @@ void Run(CaptureRotation mode, bool mirror, bool hasUi, bool nv21) {
     frame[0] = 99; frame[24] = 88; frame[25] = 188;  // simulated secondary at visual left
     return true;
   });
+  const uint64_t prepared = p.PrepareCameraSurface();
+  auto* captureImage = p.image_;
+  Check(prepared != 0 && captureImage != nullptr, "no input surface for CameraKit orientation query");
   Check(p.Start(6, 4, hasUi ? 1 : 0, &camera,
                 [&](const uint8_t* b, size_t n) { encoded.assign(b, b + n); }, {}, {mode, mirror}), "Start");
-  Check(camera && p.rotation() == rot && p.OutWidth() == w && p.OutHeight() == h, "run geometry");
+  Check(camera == prepared && p.image_ == captureImage, "Start replaced the configured camera input surface");
+  Check(p.rotation() == rot && p.OutWidth() == w && p.OutHeight() == h, "run geometry");
   auto* old = p.uiWindow_;
   if (old) Check(old->transform == 0, "double rotation on initial preview");
   initialTransform = 2;
@@ -84,4 +88,11 @@ int main() {
   OsdPipeline bad; uint64_t id = 0;
   Check(!bad.Start(6, 4, 0, &id, {}, {}, {static_cast<CaptureRotation>(1), false}) && !id,
         "raw transform ordinal accepted as user degrees");
+  OsdPipeline missingListener;
+  Check(missingListener.PrepareCameraSurface() != 0, "camera input preparation failed");
+  rejectFrameListener = true;
+  int errors = 0;
+  Check(!missingListener.Start(6, 4, 0, &id, {}, [&](const std::string&) { ++errors; },
+                               {CaptureRotation::Deg90, false}) && !id && errors == 1,
+        "failed listener registration reported a usable rotated stream");
 }
