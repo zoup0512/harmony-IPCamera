@@ -101,6 +101,7 @@ class CameraStreamer {
   Camera_CaptureSession* session_ = nullptr;
   Camera_PreviewOutput* preview_ = nullptr;
   Camera_PreviewOutput* previewUi_ = nullptr;
+  bool videoFpsAvailable_ = false;
   struct RunConfig {
     int width = 0, height = 0, bitrate = 0, iFrameMs = 0;
     std::string mime, deviceId, encoderName;

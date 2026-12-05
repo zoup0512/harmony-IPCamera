@@ -23,6 +23,7 @@ class CameraProfiles {
   std::vector<std::pair<int, int>> Resolutions() const;
   const Camera_Device* Device() const { return device_; }
   const Camera_Profile* Exact(int width, int height) const;
+  bool SupportsVideoPreview(const Camera_Profile& profile) const;
   std::string ResolutionsJson() const;
   void Free();
 

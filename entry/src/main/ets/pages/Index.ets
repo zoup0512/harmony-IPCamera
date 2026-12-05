@@ -177,6 +177,7 @@ struct Index {
   @State cameraWidth: number = 1280;
   @State cameraHeight: number = 720;
   @State fpsInfo: CaptureFpsInfo = { ranges: [] };
+  @State captureFpsRejected: boolean = false;
   private legacySize: string = '1280x720';
   private activeRtspConfig?: RtspStartConfig;
   @State devices: CameraDeviceOption[] = [];
@@ -926,6 +927,7 @@ struct Index {
   }
 
   refreshFps(): void {
+    this.captureFpsRejected = false;
     this.dualLayout = this.cameraRunning ? this.server.dualLayout() : 0;
     this.dualPlan = this.cameraRunning ? queryDualCamera(getContext(this), this.facingIdx === 1,
       this.cameraWidth, this.cameraHeight) : undefined;
@@ -940,19 +942,24 @@ struct Index {
     if (this.focusInfo.active !== focus && this.focusInfo.modes.includes(focus)) this.setFocusMode(focus);
     const saved = pref.getSync(this.fpsPreference(), '') as string;
     const range = this.fpsInfo.ranges.find((r: CaptureFpsRange) => `${r.min}-${r.max}` === saved);
-    if (range && (this.fpsInfo.active?.min !== range.min || this.fpsInfo.active?.max !== range.max)) this.selectCaptureFps(range);
+    if (range && (this.fpsInfo.active?.min !== range.min || this.fpsInfo.active?.max !== range.max)) {
+      this.selectCaptureFps(range, true);
+    }
   }
 
   fpsPreference(): string { return `fps_${this.activeDeviceId}_${this.cameraWidth}x${this.cameraHeight}`; }
 
-  selectCaptureFps(range: CaptureFpsRange): void {
+  selectCaptureFps(range: CaptureFpsRange, restoring: boolean = false): void {
+    this.captureFpsRejected = false;
     if (!this.cameraRunning || this.cameraStarting) return;
     this.fpsInfo = parseCaptureFps(this.server.cameraCaptureFps());
     if (!this.fpsInfo.ranges.some((v: CaptureFpsRange) => v.min === range.min && v.max === range.max)) return;
     const applied = this.server.cameraSetCaptureFps(range.min, range.max);
     this.fpsInfo = parseCaptureFps(this.server.cameraCaptureFps());
-    if (!applied) this.reportProblem(this.msg('srv_fps_failed'));
-    else if (this.activeDeviceId && this.fpsInfo.active?.min === range.min && this.fpsInfo.active?.max === range.max) {
+    if (!applied) {
+      this.captureFpsRejected = !restoring;
+      this.appendLog(this.msg('srv_fps_failed'));
+    } else if (!restoring && this.activeDeviceId && this.fpsInfo.active?.min === range.min && this.fpsInfo.active?.max === range.max) {
       this.saveSetting(this.fpsPreference(), `${range.min}-${range.max}`);
     }
   }
@@ -1714,6 +1721,7 @@ RTSP: ${counts.rtsp}`,
 
   openPanel(panel: ServicePanel): void {
     this.overflowOpen = false;
+    this.captureFpsRejected = false;
     this.settingsGroup = 'root';
     this.panel = panel;
     if (panel === 'share') this.shareWeb = false;
@@ -2057,6 +2065,9 @@ RTSP: ${counts.rtsp}`,
           onCaptureFps: (range: CaptureFpsRange) => this.selectCaptureFps(range), devices: this.devices,
           deviceId: this.deviceId, focusInfo: this.focusInfo, onDevice: (v: CameraDeviceOption) => this.selectDevice(v),
           onFocusMode: (v: number) => this.setFocusMode(v), onFocusCenter: () => this.focusCenter() })
+        if (this.captureFpsRejected) {
+          HmFootnote($r('app.string.srv_fps_failed'))
+        }
         if (this.dualAvailable || this.dualLayout !== 0) {
           this.choice($r('app.string.srv_dual'), [$r('app.string.srv_single'), $r('app.string.srv_pip'),
             $r('app.string.srv_side'), $r('app.string.srv_stack')], () => this.dualLayout,

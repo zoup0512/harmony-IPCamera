@@ -86,6 +86,20 @@ const Camera_Profile* CameraProfiles::Exact(int width, int height) const {
   return nullptr;
 }
 
+bool CameraProfiles::SupportsVideoPreview(const Camera_Profile& profile) const {
+  Camera_OutputCapability* video = nullptr;
+  const auto err = OH_CameraManager_GetSupportedCameraOutputCapabilityWithSceneMode(
+      manager_, device_, NORMAL_VIDEO, &video);
+  const bool supported = err == CAMERA_OK && video && video->previewProfiles &&
+      std::any_of(video->previewProfiles, video->previewProfiles + video->previewProfilesSize,
+                  [&profile](const Camera_Profile* p) {
+                    return p && p->format == profile.format && p->size.width == profile.size.width &&
+                           p->size.height == profile.size.height;
+                  });
+  if (video) OH_CameraManager_DeleteSupportedCameraOutputCapability(manager_, video);
+  return supported;
+}
+
 std::vector<std::pair<int, int>> CameraProfiles::Resolutions() const {
   std::vector<std::pair<int, int>> sizes;
   if (!caps_ || !caps_->previewProfiles) return sizes;
@@ -251,7 +265,7 @@ std::string CameraResolutionsJson(bool front, const std::string& deviceId) {
 std::string CameraStreamer::CaptureFpsJson() const {
   Camera_PreviewOutput* output = running_.load() ? preview_ : nullptr;
   std::string json = "{\"ranges\":[";
-  for (const auto& r : SupportedRates(output)) {
+  for (const auto& r : SupportedRates(videoFpsAvailable_ ? output : nullptr)) {
     if (json.back() != '[') json += ',';
     json += RangeJson(r.first, r.second);
   }
@@ -263,10 +277,13 @@ std::string CameraStreamer::CaptureFpsJson() const {
 }
 
 bool CameraStreamer::SetCaptureFps(int min, int max) {
-  if (!running_.load() || !preview_ || min <= 0 || max < min) return false;
+  if (!running_.load() || !preview_ || !videoFpsAvailable_ || min <= 0 || max < min) return false;
   const auto ranges = SupportedRates(preview_);
   if (std::find(ranges.begin(), ranges.end(), Range{min, max}) == ranges.end()) return false;
-  if (OH_PreviewOutput_SetFrameRate(preview_, min, max) != CAMERA_OK) return false;
+  Camera_FrameRateRange active{};
+  const bool alreadyActive = OH_PreviewOutput_GetActiveFrameRate(preview_, &active) == CAMERA_OK &&
+      active.min == static_cast<uint32_t>(min) && active.max == static_cast<uint32_t>(max);
+  if (!alreadyActive && OH_PreviewOutput_SetFrameRate(preview_, min, max) != CAMERA_OK) return false;
   config_.fpsMin = min;  // Survives resolution/lens/layout rebuilds of this run.
   config_.fpsMax = max;
   return true;
@@ -275,13 +292,7 @@ bool CameraStreamer::SetCaptureFps(int min, int max) {
 void CameraStreamer::ApplyCaptureControls() {
   // Best effort: a rebuilt profile or another lens may not offer the same
   // choices. Keep the request so a later rebuild can apply it again.
-  if (config_.fpsMax > 0 && preview_) {
-    const auto ranges = SupportedRates(preview_);
-    const Range wanted{static_cast<uint32_t>(config_.fpsMin), static_cast<uint32_t>(config_.fpsMax)};
-    if (std::find(ranges.begin(), ranges.end(), wanted) != ranges.end()) {
-      OH_PreviewOutput_SetFrameRate(preview_, config_.fpsMin, config_.fpsMax);
-    }
-  }
+  if (config_.fpsMax > 0) SetCaptureFps(config_.fpsMin, config_.fpsMax);
   if (config_.focusMode >= 0 && session_) {
     for (auto candidate : focusModes) {
       if (config_.focusMode == candidate && SupportsFocus(session_, candidate)) {

@@ -142,6 +142,7 @@ void CameraStreamer::Cleanup() {
     onError_ = nullptr;
   }
   bufferInput_ = false;
+  videoFpsAvailable_ = false;
   pendingCv_.notify_all();
   // Tear the producer down first: stop the camera preview outputs and the
   // capture session BEFORE stopping the OSD pipeline. The OSD consumer
@@ -417,11 +418,15 @@ bool CameraStreamer::StartRun(RunConfig config, FrameSink sink, ErrorSink onErro
   if (err != CAMERA_OK || preview_ == nullptr) return fail("CreatePreviewOutput", err);
   err = OH_CameraManager_CreateCameraInput(manager_, chosen, &input_);
   if (err != CAMERA_OK || input_ == nullptr) return fail("CreateCameraInput", err);
+  const bool supportsVideo = lists.SupportsVideoPreview(profile);
   lists.Free();
   err = OH_CameraInput_Open(input_);
   if (err != CAMERA_OK) return fail("CameraInputOpen (permission?)", err);
   err = OH_CameraManager_CreateCaptureSession(manager_, &session_);
   if (err != CAMERA_OK || session_ == nullptr) return fail("CreateCaptureSession", err);
+  // CameraKit negotiates preview frame rates in video mode. A preview-only
+  // profile outside that mode can still stream with its default frame rate.
+  videoFpsAvailable_ = supportsVideo && OH_CaptureSession_SetSessionMode(session_, NORMAL_VIDEO) == CAMERA_OK;
   err = OH_CaptureSession_BeginConfig(session_);
   if (err == CAMERA_OK) err = OH_CaptureSession_AddInput(session_, input_);
   if (err == CAMERA_OK) err = OH_CaptureSession_AddPreviewOutput(session_, preview_);

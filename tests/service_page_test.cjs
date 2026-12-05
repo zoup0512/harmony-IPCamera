@@ -96,6 +96,44 @@ function openCameraService() {
   r.page.aboutToAppear(); r.page.onPageShow(); r.page.onStartServer(); r.page.onToggleHttp();
   return r;
 }
+
+test('capture FPS rejection stays in camera settings and keeps the last confirmed choice', () => {
+  const { page, settings } = rig();
+  const variable = { min: 1, max: 30 }, fixed = { min: 60, max: 60 };
+  const preference = 'fps_wide_1280x720';
+  let active = fixed, reject = false, attempts = 0;
+  const state = () => JSON.stringify({ ranges: [variable, fixed], active });
+  page.cameraRunning = true;
+  page.activeDeviceId = 'wide';
+  page.cameraWidth = 1280;
+  page.cameraHeight = 720;
+  page.server.cameraCaptureFps = state;
+  page.server.cameraSetCaptureFps = (min, max) => {
+    attempts++;
+    if (!reject) active = { min, max };
+    return !reject;
+  };
+  page.selectCaptureFps(variable);
+  assert.equal(settings[preference], '1-30');
+  reject = true;
+  page.selectCaptureFps(fixed);
+  assert.equal(page.captureFpsRejected, true);
+  assert.equal(page.serviceNotice, '');
+  assert.equal(settings[preference], '1-30');
+  assert.equal(page.fpsInfo.active.min, 1);
+  page.openPreference('encoder');
+  assert.equal(page.captureFpsRejected, false);
+  assert.equal(attempts, 2);
+  settings[preference] = '60-60';
+  page.restoreCaptureControls({ getSync: (key, fallback) => settings[key] ?? fallback });
+  assert.equal(attempts, 3);
+  assert.equal(page.captureFpsRejected, false);
+  assert.equal(page.serviceNotice, '');
+  reject = false;
+  page.selectCaptureFps(fixed);
+  assert.equal(page.fpsInfo.active.min, 60);
+  assert.equal(settings[preference], '60-60');
+});
 test('IGD glue captures authentication and exact native port at successful bind; stop invalidates only that generation', () => {
   const { page, remote } = rig(); page.aboutToAppear(); page.onPageShow();
   page.port = '31005'; page.httpPort = '31006'; page.user = 'operator'; page.password = 'Bound-Secret123';

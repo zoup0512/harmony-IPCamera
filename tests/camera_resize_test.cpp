@@ -20,7 +20,11 @@ enum { CAMERA_OK, CAMERA_INVALID_ARGUMENT, CAMERA_POSITION_BACK, CAMERA_POSITION
 struct Camera_Manager {};
 struct Camera_Input {};
 enum Camera_FocusMode { FOCUS_MODE_MANUAL, FOCUS_MODE_CONTINUOUS_AUTO, FOCUS_MODE_AUTO, FOCUS_MODE_LOCKED };
-struct Camera_CaptureSession { Camera_FocusMode active = FOCUS_MODE_CONTINUOUS_AUTO; };
+enum Camera_SceneMode { NORMAL_VIDEO };
+struct Camera_CaptureSession {
+  Camera_FocusMode active = FOCUS_MODE_CONTINUOUS_AUTO;
+  bool video = false, configuring = false;
+};
 struct Camera_Point { double x,y; };
 static bool rejectFocus;
 static Camera_Point lastPoint{};
@@ -36,7 +40,7 @@ int OH_CaptureSession_SetFocusPoint(Camera_CaptureSession*,Camera_Point p) {
   if (rejectFocus) return 1;
   lastPoint=p; return 0;
 }
-struct Camera_PreviewOutput { std::string id; };
+struct Camera_PreviewOutput { std::string id; bool video = false; };
 struct Camera_Profile { int format; struct { uint32_t width, height; } size; };
 struct Camera_Device { const char* cameraId; int cameraPosition; };
 struct Camera_OutputCapability { Camera_Profile** previewProfiles; unsigned previewProfilesSize; };
@@ -63,13 +67,25 @@ int OH_CameraManager_GetSupportedCameraOutputCapability(Camera_Manager*,const Ca
   return 0;
 }
 void OH_CameraManager_DeleteSupportedCameraOutputCapability(Camera_Manager*,Camera_OutputCapability* c) { --outstandingLists; delete c; }
+static bool videoProfileAvailable = true;
+int OH_CameraManager_GetSupportedCameraOutputCapabilityWithSceneMode(Camera_Manager* m, const Camera_Device* d,
+    Camera_SceneMode mode, Camera_OutputCapability** c) {
+  assert(mode == NORMAL_VIDEO);
+  if (!videoProfileAvailable) return CAMERA_INVALID_ARGUMENT;
+  return OH_CameraManager_GetSupportedCameraOutputCapability(m,d,c);
+}
 int OH_CameraManager_CreateCameraInput(Camera_Manager*,const Camera_Device* d,Camera_Input** p) { opened=d->cameraId; *p=new Camera_Input; return 0; }
 int OH_CameraInput_Open(Camera_Input*) { return 0; }
 void OH_CameraInput_Release(Camera_Input* p) { delete p; }
 int OH_CameraManager_CreateCaptureSession(Camera_Manager*,Camera_CaptureSession** s) { *s=new Camera_CaptureSession; return 0; }
-int OH_CaptureSession_BeginConfig(Camera_CaptureSession*) { return 0; }
+int OH_CaptureSession_SetSessionMode(Camera_CaptureSession* s, Camera_SceneMode mode) {
+  assert(!s->configuring && mode == NORMAL_VIDEO);
+  s->video = true;
+  return CAMERA_OK;
+}
+int OH_CaptureSession_BeginConfig(Camera_CaptureSession* s) { s->configuring = true; return 0; }
 int OH_CaptureSession_AddInput(Camera_CaptureSession*,Camera_Input*) { return 0; }
-int OH_CaptureSession_AddPreviewOutput(Camera_CaptureSession*,Camera_PreviewOutput*) { return 0; }
+int OH_CaptureSession_AddPreviewOutput(Camera_CaptureSession* s,Camera_PreviewOutput* p) { p->video=s->video; return 0; }
 int OH_CaptureSession_CommitConfig(Camera_CaptureSession*) { if (commitsToFail) { --commitsToFail; return 1; } return 0; }
 void OH_CaptureSession_Release(Camera_CaptureSession* s) { delete s; }
 int OH_CameraManager_CreatePreviewOutput(Camera_Manager*,const Camera_Profile*,const char* id,Camera_PreviewOutput** p) {
@@ -84,12 +100,16 @@ void OH_PreviewOutput_Release(Camera_PreviewOutput* p) { delete p; }
 int OH_CameraManager_SetTorchMode(Camera_Manager*,int) { return 0; }
 static Camera_FrameRateRange activeRate{15,30};
 int OH_PreviewOutput_GetSupportedFrameRates(Camera_PreviewOutput*,Camera_FrameRateRange** r,uint32_t* n) {
-  static Camera_FrameRateRange rates[]={{15,30},{30,30},{0,80},{15,30}};
+  static Camera_FrameRateRange rates[]={{1,30},{60,60},{0,80},{1,30}};
   *r=rates; *n=4; ++outstandingLists; return 0;
 }
 void OH_PreviewOutput_DeleteFrameRates(Camera_PreviewOutput*,Camera_FrameRateRange*) { --outstandingLists; }
 int OH_PreviewOutput_GetActiveFrameRate(Camera_PreviewOutput*,Camera_FrameRateRange* r) { *r=activeRate; return 0; }
-int OH_PreviewOutput_SetFrameRate(Camera_PreviewOutput*,int min,int max) { activeRate={unsigned(min),unsigned(max)}; return 0; }
+int OH_PreviewOutput_SetFrameRate(Camera_PreviewOutput* p,int min,int max) {
+  if (!p->video || (activeRate.min == unsigned(min) && activeRate.max == unsigned(max))) return CAMERA_INVALID_ARGUMENT;
+  activeRate={unsigned(min),unsigned(max)};
+  return CAMERA_OK;
+}
 
 struct OHNativeWindow {};
 int OH_NativeWindow_GetSurfaceId(OHNativeWindow*,uint64_t* id) { *id=1; return 0; }
@@ -245,13 +265,21 @@ static void TestCameraSettings() {
   assert(!camera.FocusAt(-.01,.5) && !camera.FocusAt(.5,std::numeric_limits<double>::quiet_NaN()));
   rejectFocus=true; assert(!camera.FocusAt(.5,.5)); rejectFocus=false;
   assert(camera.FocusAt(.25,.7) && lastPoint.x==.25 && lastPoint.y==.7);
-  assert(camera.CaptureFpsJson()==R"({"ranges":[{"min":15,"max":30},{"min":30,"max":30}],"active":{"min":15,"max":30}})");
-  assert(!camera.SetCaptureFps(60,60) && camera.SetCaptureFps(30,30) && activeRate.min==30);
+  assert(camera.CaptureFpsJson()==R"({"ranges":[{"min":1,"max":30},{"min":60,"max":60}],"active":{"min":15,"max":30}})");
+  assert(!camera.SetCaptureFps(120,120));
+  assert(camera.SetCaptureFps(1,30) && activeRate.min==1 && activeRate.max==30);
+  assert(camera.SetCaptureFps(60,60) && activeRate.min==60 && activeRate.max==60);
+  assert(camera.SetCaptureFps(60,60) && camera.SetCaptureFps(1,30));
   // A rebuild opens a new session/output with device defaults; user choices are re-applied.
   activeRate={15,30};
-  assert(camera.Restart() && activeRate.min==30 && activeRate.max==30);
+  assert(camera.Restart() && activeRate.min==1 && activeRate.max==30);
   assert(camera.FocusInfoJson()==R"({"modes":[1,2],"active":2})");
   camera.Stop(); assert(!camera.FocusAt(.5,.5) && !outstandingLists && !live);
+  videoProfileAvailable=false;
+  assert(start("tele","hw.enc",4));
+  assert(camera.CaptureFpsJson()==R"({"ranges":[],"active":{"min":1,"max":30}})");
+  assert(!camera.SetCaptureFps(60,60));
+  camera.Stop();
 }
 
 static void TestCaptureOrientation() {
