@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cstring>
+#include <limits>
 
 #include <hilog/log.h>
 #include <multimedia/player_framework/native_avcodec_videoencoder.h>
@@ -79,7 +80,7 @@ void CameraStreamer::OnNeedInputBuffer(OH_AVCodec* codec, uint32_t index,
   {
     std::lock_guard<std::mutex> lk(self->pendingMu_);
     if (!self->running_.load()) return;
-    if (!self->hasPending_) {
+    if (!self->hasPending_ || !self->layoutReady_.load(std::memory_order_acquire)) {
       self->freeInputs_.push_back(input);
       return;
     }
@@ -96,21 +97,94 @@ void CameraStreamer::OnNeedInputBuffer(OH_AVCodec* codec, uint32_t index,
   }
 }
 
+bool CameraStreamer::ReadInputLayout() {
+  OH_AVFormat* description = OH_VideoEncoder_GetInputDescription(encoder_);
+  if (!description) return false;
+  int32_t stride = 0, sliceHeight = 0;
+  const bool valid = OH_AVFormat_GetIntValue(description, OH_MD_KEY_VIDEO_STRIDE, &stride) &&
+                     OH_AVFormat_GetIntValue(description, OH_MD_KEY_VIDEO_SLICE_HEIGHT, &sliceHeight);
+  OH_AVFormat_Destroy(description);
+  if (!valid || stride < encW_ || sliceHeight < encH_ || (sliceHeight & 1)) {
+    OH_LOG_Print(LOG_APP, LOG_ERROR, LOG_DOMAIN, LOG_TAG,
+                 "unexpected encoder NV12 layout: stride=%{public}d sliceHeight=%{public}d enc=%{public}dx%{public}d",
+                 stride, sliceHeight, encW_, encH_);
+    return false;
+  }
+
+  // NV12 starts its UV plane after all allocated Y rows, including padding.
+  const int64_t yBytes = static_cast<int64_t>(stride) * sliceHeight;
+  const int64_t bytes = yBytes + yBytes / 2;
+  if (bytes > std::numeric_limits<int32_t>::max()) return false;
+  inputStride_ = static_cast<size_t>(stride);
+  inputUvOffset_ = static_cast<size_t>(yBytes);
+  inputBytes_ = static_cast<int32_t>(bytes);
+  OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
+               "encoder NV12 input layout: stride=%{public}d sliceHeight=%{public}d", stride, sliceHeight);
+  layoutReady_.store(true, std::memory_order_release);
+  return true;
+}
+
+void CameraStreamer::PumpPendingFrame() {
+  FreeInput input{};
+  std::vector<uint8_t> frame;
+  {
+    std::lock_guard<std::mutex> lk(pendingMu_);
+    if (!running_.load() || !hasPending_ || freeInputs_.empty() ||
+        !layoutReady_.load(std::memory_order_acquire)) return;
+    input = freeInputs_.front();
+    freeInputs_.erase(freeInputs_.begin());
+    hasPending_ = false;
+    frame.swap(pendingFrame_);
+  }
+  if (!PushFrame(input, frame.data(), frame.size())) {
+    std::lock_guard<std::mutex> lk(pendingMu_);
+    if (running_.load()) freeInputs_.push_back(input);
+  }
+  std::lock_guard<std::mutex> lk(pendingMu_);
+  if (!hasPending_ && pendingFrame_.capacity() < frame.capacity()) pendingFrame_.swap(frame);
+}
+
 // Called without pendingMu_ from the codec callback or the OSD worker. Cleanup
 // joins the OSD worker and stops the codec before destroying it.
 bool CameraStreamer::PushFrame(const FreeInput& input, const uint8_t* frame, size_t size) {
-  if (encoder_ == nullptr || !running_.load() || size == 0) return false;
+  if (!running_.load() || !encoder_ || !layoutReady_.load(std::memory_order_acquire)) return false;
+  const size_t packedY = static_cast<size_t>(encW_) * encH_;
+  if (!frame || size != packedY + packedY / 2) {
+    Fail("Invalid packed NV12 frame", AV_ERR_INVALID_VAL);
+    return false;
+  }
   uint8_t* addr = OH_AVBuffer_GetAddr(input.buffer);
-  if (addr == nullptr || size > static_cast<size_t>(OH_AVBuffer_GetCapacity(input.buffer))) return false;
-  memcpy(addr, frame, size);
+  if (!addr || OH_AVBuffer_GetCapacity(input.buffer) < inputBytes_) {
+    Fail("Encoder input buffer too small or inaccessible", AV_ERR_INVALID_VAL);
+    return false;
+  }
+  if (size == static_cast<size_t>(inputBytes_)) {
+    memcpy(addr, frame, size);
+  } else {
+    memset(addr, 0, inputBytes_);
+    for (int row = 0; row < encH_; ++row) {
+      memcpy(addr + row * inputStride_, frame + row * encW_, encW_);
+    }
+    for (int row = 0; row < encH_ / 2; ++row) {
+      memcpy(addr + inputUvOffset_ + row * inputStride_, frame + packedY + row * encW_, encW_);
+    }
+  }
   OH_AVCodecBufferAttr attr{};
-  attr.size = static_cast<int32_t>(size);
+  attr.size = inputBytes_;
   attr.pts = std::chrono::duration_cast<std::chrono::microseconds>(
                  std::chrono::steady_clock::now().time_since_epoch())
                  .count();
   attr.flags = AVCODEC_BUFFER_FLAGS_NONE;
-  OH_AVBuffer_SetBufferAttr(input.buffer, &attr);
-  OH_VideoEncoder_PushInputBuffer(encoder_, input.index);
+  auto err = OH_AVBuffer_SetBufferAttr(input.buffer, &attr);
+  if (err != AV_ERR_OK) {
+    Fail("Set encoder input attributes", err);
+    return false;
+  }
+  err = OH_VideoEncoder_PushInputBuffer(encoder_, input.index);
+  if (err != AV_ERR_OK) {
+    Fail("Push encoder input", err);
+    return false;
+  }
   return true;
 }
 
@@ -191,6 +265,10 @@ void CameraStreamer::Cleanup() {
   // Producer and codec callbacks have stopped. Neither an unconsumed NV12
   // frame nor a queued input index belongs to the next encoder.
   std::lock_guard<std::mutex> lk(pendingMu_);
+  layoutReady_.store(false, std::memory_order_release);
+  inputStride_ = 0;
+  inputUvOffset_ = 0;
+  inputBytes_ = 0;
   hasPending_ = false;
   pendingFrame_.clear();
   freeInputs_.clear();
@@ -363,7 +441,7 @@ bool CameraStreamer::StartRun(RunConfig config, FrameSink sink, ErrorSink onErro
           }
           if (!PushFrame(input, nv12, size)) {
             std::lock_guard<std::mutex> lk(pendingMu_);
-            if (running_.load()) freeInputs_.insert(freeInputs_.begin(), input);
+            if (running_.load()) freeInputs_.push_back(input);
           }
         },
         [](const std::string& err) {
@@ -412,12 +490,9 @@ bool CameraStreamer::StartRun(RunConfig config, FrameSink sink, ErrorSink onErro
   // Rate control follows the chosen capture range; 30 when the device default is used.
   OH_AVFormat_SetDoubleValue(format, OH_MD_KEY_FRAME_RATE,
                              config.fpsMax > 0 ? static_cast<double>(config.fpsMax) : 30.0);
-  if (cameraSurfaceId != 0) {
-    // Buffer mode: pin the input layout to the tightly-packed NV12 the OSD
-    // pipeline produces. Without this the codec falls back to its default
-    // input format and reads the buffer as 4-byte pixels, which turns the
-    // picture into 4 squashed horizontal copies with a black bottom half.
-    OH_AVFormat_SetIntValue(format, OH_MD_KEY_PIXEL_FORMAT, AV_PIXEL_FORMAT_NV12);
+  if (cameraSurfaceId && !OH_AVFormat_SetIntValue(format, OH_MD_KEY_PIXEL_FORMAT, AV_PIXEL_FORMAT_NV12)) {
+    OH_AVFormat_Destroy(format);
+    return fail("Set encoder NV12 input", AV_ERR_INVALID_VAL);
   }
   aerr = OH_VideoEncoder_Configure(encoder_, format);
   OH_AVFormat_Destroy(format);
@@ -470,6 +545,11 @@ bool CameraStreamer::StartRun(RunConfig config, FrameSink sink, ErrorSink onErro
   if (formatSink_) formatSink_(encW, encH);
   aerr = OH_VideoEncoder_Start(encoder_);
   if (aerr != AV_ERR_OK) return fail("EncoderStart", aerr);
+  // The codec reports its real stride and slice height only after it is running.
+  if (cameraSurfaceId) {
+    if (!ReadInputLayout()) return fail("Invalid encoder NV12 layout", AV_ERR_INVALID_VAL);
+    PumpPendingFrame();
+  }
   if (useDual) {
     config_ = std::move(config);
     return true;
@@ -491,6 +571,16 @@ bool CameraStreamer::StartRun(RunConfig config, FrameSink sink, ErrorSink onErro
                "camera streaming %{public}ux%{public}u -> encoder %{public}dx%{public}d",
                profile.size.width, profile.size.height, encW, encH);
   return true;
+}
+
+bool CameraStreamer::RequestKeyFrame() {
+  if (!IsRunning() || !encoder_) return false;
+  OH_AVFormat* format = OH_AVFormat_Create();
+  if (!format) return false;
+  const bool accepted = OH_AVFormat_SetIntValue(format, OH_MD_KEY_REQUEST_I_FRAME, 1) &&
+                        OH_VideoEncoder_SetParameter(encoder_, format) == AV_ERR_OK;
+  OH_AVFormat_Destroy(format);
+  return accepted;
 }
 
 bool CameraStreamer::SetTorch(bool on) {

@@ -23,6 +23,7 @@ node_modules/
 __pycache__/
 local.properties
 signing.properties
+/signing.local.json
 *.p12
 *.jks
 *.keystore

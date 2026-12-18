@@ -14,7 +14,12 @@ class RecordVideoEncoder {
  public:
   struct Options { bool h265; int bitrate; int gopMs; };
   // Raw NAL units, without start codes. The input cache must be from THIS source.
-  struct Source { bool h265; int width, height; std::vector<uint8_t> vps, sps, pps; };
+  struct Source {
+    bool h265;
+    int width, height;
+    std::vector<uint8_t> vps, sps, pps;
+    int gopMs = 2000;
+  };
   using Feed = std::function<void(const uint8_t*, size_t, int64_t)>;
   struct Sinks {
     std::function<void(const Source&)> params;  // actual encoder parameter sets, before first video

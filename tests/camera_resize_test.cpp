@@ -142,7 +142,8 @@ void OH_NativeWindow_DestroyNativeWindow(OHNativeWindow* w) { delete w; --window
 using OH_AVErrCode=int;
 enum { AV_ERR_OK, AVCODEC_BUFFER_FLAGS_EOS, AVCODEC_BUFFER_FLAGS_NONE, OH_MD_KEY_WIDTH,
        OH_MD_KEY_HEIGHT, OH_MD_KEY_BITRATE, OH_MD_KEY_VIDEO_ENCODE_BITRATE_MODE, BITRATE_MODE_CBR,
-       OH_MD_KEY_FRAME_RATE, OH_MD_KEY_I_FRAME_INTERVAL, OH_MD_KEY_PIXEL_FORMAT, AV_PIXEL_FORMAT_NV12, OH_MD_KEY_PROFILE };
+       OH_MD_KEY_FRAME_RATE, OH_MD_KEY_I_FRAME_INTERVAL, OH_MD_KEY_PIXEL_FORMAT, AV_PIXEL_FORMAT_NV12, OH_MD_KEY_PROFILE,
+       OH_MD_KEY_VIDEO_STRIDE, OH_MD_KEY_VIDEO_SLICE_HEIGHT, OH_MD_KEY_REQUEST_I_FRAME, AV_ERR_INVALID_VAL };
 enum { AVC_PROFILE_BASELINE=0, AVC_PROFILE_HIGH=4, AVC_PROFILE_MAIN=8 };
 enum { OH_AVCODEC_TYPE_VIDEO_ENCODER };
 struct OH_AVCapability { const char* name; bool hardware; };
@@ -165,18 +166,32 @@ int OH_AVCapability_GetSupportedProfiles(OH_AVCapability* c,const int32_t** p,ui
 }
 int OH_AVCapability_GetEncoderBitrateRange(OH_AVCapability*,OH_AVRange* r) { *r={1000,8000000}; return 0; }
 bool OH_AVCapability_IsEncoderBitrateModeSupported(OH_AVCapability* c,int mode) { return c==&hw && mode==BITRATE_MODE_CBR; }
-struct OH_AVFormat { int value[16]{}; };
-OH_AVFormat* OH_AVFormat_Create() { return new OH_AVFormat; }
-void OH_AVFormat_Destroy(OH_AVFormat* f) { delete f; }
+struct OH_AVFormat { int value[OH_MD_KEY_REQUEST_I_FRAME + 1]{}; };
+static int outstandingFormats;
+OH_AVFormat* OH_AVFormat_Create() { ++outstandingFormats; return new OH_AVFormat; }
+void OH_AVFormat_Destroy(OH_AVFormat* f) { --outstandingFormats; delete f; }
 bool OH_AVFormat_SetIntValue(OH_AVFormat* f,int k,int v) { assert(k!=OH_MD_KEY_BITRATE); f->value[k]=v; return true; }
+bool OH_AVFormat_GetIntValue(OH_AVFormat* f,int k,int32_t* v) {
+  *v=f->value[k];
+  return *v != 0;
+}
 bool OH_AVFormat_SetLongValue(OH_AVFormat* f,int k,int64_t v) { assert(k==OH_MD_KEY_BITRATE); f->value[k]=int(v); return true; }
 void OH_AVFormat_SetDoubleValue(OH_AVFormat* f,int k,double v) { f->value[k]=int(v); }
 struct OH_AVCodecBufferAttr { int flags=0,size=1; int64_t pts=1; };
-struct OH_AVBuffer { uint8_t bytes[48]{}; OH_AVCodecBufferAttr attr; };
-uint8_t* OH_AVBuffer_GetAddr(OH_AVBuffer* b) { return b->bytes; }
-int OH_AVBuffer_GetCapacity(OH_AVBuffer* b) { return sizeof(b->bytes); }
+struct OH_AVBuffer {
+  std::vector<uint8_t> bytes = std::vector<uint8_t>(48);
+  int32_t capacity = 48;
+  OH_AVCodecBufferAttr attr;
+};
+uint8_t* OH_AVBuffer_GetAddr(OH_AVBuffer* b) { return b->bytes.data(); }
+int OH_AVBuffer_GetCapacity(OH_AVBuffer* b) { return b->capacity; }
 void OH_AVBuffer_GetBufferAttr(OH_AVBuffer* b,OH_AVCodecBufferAttr* a) { *a=b->attr; }
-void OH_AVBuffer_SetBufferAttr(OH_AVBuffer* b,OH_AVCodecBufferAttr* a) { b->attr=*a; }
+static bool rejectAttribute;
+int OH_AVBuffer_SetBufferAttr(OH_AVBuffer* b,const OH_AVCodecBufferAttr* a) {
+  if (rejectAttribute) return AV_ERR_INVALID_VAL;
+  b->attr=*a;
+  return AV_ERR_OK;
+}
 struct OH_AVCodec;
 struct OH_AVCodecCallback {
   void (*onError)(OH_AVCodec*,int32_t,void*);
@@ -184,7 +199,7 @@ struct OH_AVCodecCallback {
   void (*onNeedInputBuffer)(OH_AVCodec*,uint32_t,OH_AVBuffer*,void*);
   void (*onNewOutputBuffer)(OH_AVCodec*,uint32_t,OH_AVBuffer*,void*);
 };
-struct OH_AVCodec { OH_AVCodecCallback cb; void* ctx; std::string mime; OH_AVFormat fmt; bool prepared=false; };
+struct OH_AVCodec { OH_AVCodecCallback cb; void* ctx; std::string mime; OH_AVFormat fmt; bool prepared=false; bool started=false; };
 static OH_AVCodec* live;
 static std::string expectedMime;
 static bool expectedOsd;
@@ -201,27 +216,61 @@ int OH_VideoEncoder_RegisterCallback(OH_AVCodec* c,OH_AVCodecCallback cb,void* c
 int OH_VideoEncoder_Configure(OH_AVCodec* c,OH_AVFormat* f) { c->fmt=*f; return 0; }
 int OH_VideoEncoder_GetSurface(OH_AVCodec* c,OHNativeWindow** w) { assert(!c->prepared); *w=new OHNativeWindow; ++windows; return 0; }
 int OH_VideoEncoder_Prepare(OH_AVCodec* c) { c->prepared=true; return 0; }
-void OH_VideoEncoder_PushInputBuffer(OH_AVCodec*,unsigned) { ++pushed; }
+static Size inputLayout;
+static bool noDescription, rejectPush, rejectKeyFrame;
+static int keyRequests;
+static OH_AVBuffer firstInput;
+OH_AVFormat* OH_VideoEncoder_GetInputDescription(OH_AVCodec* c) {
+  assert(c->prepared && c->fmt.value[OH_MD_KEY_PIXEL_FORMAT]==AV_PIXEL_FORMAT_NV12);
+  if (noDescription) return nullptr;
+  OH_AVFormat* format=OH_AVFormat_Create();
+  format->value[OH_MD_KEY_WIDTH]=c->fmt.value[OH_MD_KEY_WIDTH];
+  format->value[OH_MD_KEY_HEIGHT]=c->fmt.value[OH_MD_KEY_HEIGHT];
+  format->value[OH_MD_KEY_PIXEL_FORMAT]=c->fmt.value[OH_MD_KEY_PIXEL_FORMAT];
+  // Some vendors populate the input layout only while the codec is running.
+  if (!c->started) return format;
+  const Size layout = inputLayout == Size{} ? Size{c->fmt.value[OH_MD_KEY_WIDTH],c->fmt.value[OH_MD_KEY_HEIGHT]} : inputLayout;
+  format->value[OH_MD_KEY_VIDEO_STRIDE]=layout.first;
+  format->value[OH_MD_KEY_VIDEO_SLICE_HEIGHT]=layout.second;
+  return format;
+}
+int OH_VideoEncoder_SetParameter(OH_AVCodec* c,OH_AVFormat* f) {
+  assert(c==live && c->prepared && f->value[OH_MD_KEY_REQUEST_I_FRAME]==1);
+  ++keyRequests;
+  return rejectKeyFrame ? AV_ERR_INVALID_VAL : AV_ERR_OK;
+}
+int OH_VideoEncoder_PushInputBuffer(OH_AVCodec*,unsigned) {
+  if (rejectPush) return AV_ERR_INVALID_VAL;
+  ++pushed;
+  return AV_ERR_OK;
+}
 void OH_VideoEncoder_FreeOutputBuffer(OH_AVCodec*,unsigned) {}
 static std::future<void> waitingInput;
 void OH_VideoEncoder_Stop(OH_AVCodec*) { if (waitingInput.valid()) waitingInput.get(); }
 void OH_VideoEncoder_Destroy(OH_AVCodec* c) { ++destroys; assert(c==live); live=nullptr; delete c; }
 int OH_VideoEncoder_Start(OH_AVCodec* c) {
   ++starts;
+  c->started=true;
   assert(formats.size()==static_cast<size_t>(starts));
   assert(formats.back()==Size(c->fmt.value[OH_MD_KEY_WIDTH],c->fmt.value[OH_MD_KEY_HEIGHT]));
   assert(c->mime==expectedMime && c->fmt.value[OH_MD_KEY_BITRATE]==1876000 && c->fmt.value[OH_MD_KEY_I_FRAME_INTERVAL]==1234);
   assert((c->fmt.value[OH_MD_KEY_PIXEL_FORMAT]==AV_PIXEL_FORMAT_NV12)==(expectedOsd || dualMockHook));
   assert(c->fmt.value[OH_MD_KEY_FRAME_RATE]==30 && c->fmt.value[OH_MD_KEY_VIDEO_ENCODE_BITRATE_MODE]==BITRATE_MODE_CBR);
   // Codec-owned input buffers outlive the callback; a queued index may be filled later.
-  static OH_AVBuffer inputs[64];
-  OH_AVBuffer& b=inputs[starts%64];
+  OH_AVBuffer& b=firstInput;
   b=OH_AVBuffer{};
+  if (expectedOsd || dualMockHook) {
+    const Size layout = inputLayout == Size{} ? formats.back() : inputLayout;
+    const int64_t bytes = static_cast<int64_t>(layout.first) * layout.second * 3 / 2;
+    b.capacity = bytes > 0 && bytes <= 16 * 1024 * 1024 ? static_cast<int32_t>(bytes) : 0;
+    if (b.capacity > 0) b.bytes.assign(b.capacity, 0xcc);
+  }
   if (dualMockHook) {
     assert(compositeReady && dualProducers);
+    // The layout is read after Start returns; the composite frame waits meanwhile.
     const int before=pushed;
     c->cb.onNeedInputBuffer(c,0,&b,c->ctx);
-    assert(pushed==before+1 && b.attr.size==48 && b.bytes[0]==0x42);
+    assert(pushed==before && b.bytes[0]==0xcc);
   } else if (expectedOsd) {
     // Before the camera has delivered a frame the index is queued, not pushed or lost.
     int before=pushed; c->cb.onNeedInputBuffer(c,0,&b,c->ctx); assert(pushed==before);
@@ -285,7 +334,13 @@ static void TestCameraSettings() {
   assert(!start("tele","hw.enc",8) && !start("tele","hw.enc",4,9000000));
   assert(starts==0 && namedEncoder.empty() && !outstandingLists);
   assert(camera.FocusInfoJson()==R"({"modes":[]})" && !camera.SetFocusMode(2));
+  assert(!camera.RequestKeyFrame() && !camera.GopMs() && camera.DeviceId().empty());
   assert(start("tele","hw.enc",4) && opened=="tele" && namedEncoder=="hw.enc");
+  assert(!camera.IsFront() && camera.DeviceId()=="tele" && camera.GopMs()==1234);
+  assert(camera.RequestKeyFrame() && keyRequests==1);
+  rejectKeyFrame=true;
+  assert(!camera.RequestKeyFrame() && keyRequests==2 && !outstandingFormats);
+  rejectKeyFrame=false;
   assert(live->fmt.value[OH_MD_KEY_PROFILE]==AVC_PROFILE_HIGH);
   assert(camera.FocusInfoJson()==R"({"modes":[1,2],"active":1})");
   assert(!camera.FocusAt(.5,.5) && !camera.SetFocusMode(100) && !camera.SetFocusMode(0));
@@ -304,11 +359,75 @@ static void TestCameraSettings() {
   assert(camera.Restart() && activeRate.min==1 && activeRate.max==30);
   assert(camera.FocusInfoJson()==R"({"modes":[1,2],"active":2})");
   camera.Stop(); assert(!camera.FocusAt(.5,.5) && !outstandingLists && !live);
+  assert(!camera.RequestKeyFrame() && keyRequests==2 && camera.DeviceId().empty());
   videoProfileAvailable=false;
   assert(start("tele","hw.enc",4));
   assert(camera.CaptureFpsJson()==R"({"ranges":[],"active":{"min":1,"max":30}})");
   assert(!camera.SetCaptureFps(60,60));
   camera.Stop();
+}
+
+static void TestPaddedInput() {
+  using namespace ipcam;
+  expectedMime="video/avc";
+  expectedOsd=true;
+  hd.size={8,4};
+  devices[0].mountDegrees=90;  // 4x8 active picture, 6x10 storage.
+  CameraStreamer camera;
+  int errors=0;
+  camera.SetVideoFormatCallback([](int w,int h){formats.emplace_back(w,h);});
+  auto start=[&] {
+    return camera.Start(8,4,1876000,"video/avc",false,1234,0,false,{},
+                        [&](const std::string&){++errors;});
+  };
+  noDescription=true;
+  assert(!start() && !live && !outstandingFormats);
+  noDescription=false;
+  for (auto layout : Sizes{{0,10},{6,0},{2,10},{6,6},{6,9},{65536,65536}}) {
+    inputLayout=layout;
+    assert(!start() && !live && !outstandingFormats);
+  }
+  // The codec exposes its input layout only after Start, so failed attempts
+  // start and tear down an encoder before reporting the error.
+  assert(starts==7 && destroys==7 && errors==7 && !outstandingLists);
+  errors=0;
+  inputLayout={6,10};
+  assert(start() && camera.RequestKeyFrame() && keyRequests==1 && !outstandingFormats);
+  assert(formats.back()==Size(4,8));
+  uint8_t frame[48];
+  for (int i=0;i<48;++i) frame[i]=static_cast<uint8_t>(i+1);
+  auto feed=[&] { OsdPipeline::feed(frame,sizeof(frame)); };
+  // Reject truncated input, signed capacity errors and buffers that only fit tightly packed NV12.
+  OsdPipeline::feed(frame,47);
+  firstInput.capacity=-1;
+  feed();
+  firstInput.capacity=48;
+  feed();
+  assert(!pushed && errors==3 && firstInput.bytes==std::vector<uint8_t>(90,0xcc));
+  firstInput.capacity=90;
+  rejectAttribute=true;
+  feed();
+  rejectAttribute=false;
+  rejectPush=true;
+  feed();
+  rejectPush=false;
+  assert(!pushed && errors==5);
+  feed();
+  assert(pushed==1 && firstInput.attr.size==90);
+  std::vector<uint8_t> expected(90);
+  for (int row=0;row<8;++row) std::copy_n(frame+4*row,4,expected.begin()+6*row);
+  for (int row=0;row<4;++row) std::copy_n(frame+32+4*row,4,expected.begin()+60+6*row);
+  assert(firstInput.bytes==expected);
+  // Producer-first delivery must honor the same padding as an already queued index.
+  feed();
+  live->cb.onNeedInputBuffer(live,0,&firstInput,live->ctx);
+  assert(pushed==2 && firstInput.bytes==expected);
+  inputLayout={};
+  assert(camera.Restart());
+  feed();
+  assert(pushed==3 && firstInput.attr.size==48 && std::equal(frame,frame+48,firstInput.bytes.begin()));
+  camera.Stop();
+  assert(!live && !outstandingFormats && !outstandingLists);
 }
 
 static void TestCaptureOrientation() {
@@ -330,6 +449,7 @@ static void TestCaptureOrientation() {
   int firstStarts=starts;
   assert(c.AttachPreview(74) && starts==firstStarts && ui=="74");
   assert(c.SwitchFacing() && OsdPipeline::lastRotation==270 && c.Orientation()==0 && cameraOpens==2);
+  assert(c.IsFront() && c.DeviceId()=="selfie");
   c.Stop();
   assert(start(CaptureRotation::Auto,false,true) && OsdPipeline::lastRotation==90 && c.Orientation()==0);
   c.Stop();
@@ -405,6 +525,7 @@ static void TestEncoderSurfaceProbe() {
 
 int main(int argc,char** argv) {
   assert(argc==2);
+  if (std::string(argv[1])=="padded-input") { TestPaddedInput(); return 0; }
   if (std::string(argv[1])=="encoder-surface-probe") { TestEncoderSurfaceProbe(); return 0; }
   if (std::string(argv[1])=="capture-orientation") { TestCaptureOrientation(); return 0; }
   if (std::string(argv[1])=="dual-surface" || std::string(argv[1])=="dual-osd") {
@@ -440,12 +561,18 @@ int main(int argc,char** argv) {
   assert(starts==1 && destroys==0 && errors==0 && frames==1);
   if (expectedOsd) {
     // The index queued during Start is filled by the first camera frame.
-    static OH_AVBuffer b; ipcam::OsdPipeline::feed(b.bytes,1); assert(pushed==1);
+    const int byteCount=1280*720*3/2;
+    std::vector<uint8_t> frame(byteCount,0x42);
+    ipcam::OsdPipeline::feed(frame.data(),frame.size());
+    assert(pushed==1 && firstInput.bytes==frame);
+    static OH_AVBuffer b;
+    b.capacity=byteCount;
+    b.bytes.resize(byteCount);
     // A callback without a waiting frame returns immediately and keeps its index.
     live->cb.onNeedInputBuffer(live,0,&b,live->ctx); assert(pushed==1);
-    ipcam::OsdPipeline::feed(b.bytes,1); assert(pushed==2 && b.attr.size==1);
+    ipcam::OsdPipeline::feed(frame.data(),frame.size()); assert(pushed==2 && b.attr.size==byteCount);
     // No free index: this raw frame waits, and must not survive the rebuild below.
-    ipcam::OsdPipeline::feed(b.bytes,1); assert(pushed==2);
+    ipcam::OsdPipeline::feed(frame.data(),frame.size()); assert(pushed==2);
   }
   assert(camera.ChangeResolution(640,480)==Result::Changed);
   assert(camera.CaptureWidth()==640 && camera.CaptureHeight()==480 && formats.back()==geometry(640,480));

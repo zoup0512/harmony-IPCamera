@@ -35,6 +35,9 @@ export enum RtspEvent {
 export interface CameraRemoteSizeState {
   generation: number;
   running: boolean;
+  pattern?: boolean;
+  front?: boolean;
+  deviceId?: string;
   width: number;
   height: number;
 }
@@ -126,6 +129,8 @@ export class RtspServer {
       if (!s || !Number.isSafeInteger(s.generation) || s.generation < 0 || typeof s.running !== 'boolean' ||
         !Number.isSafeInteger(s.width) || !Number.isSafeInteger(s.height)) return undefined;
       if (s.running ? (s.width <= 0 || s.height <= 0) : (s.width !== 0 || s.height !== 0)) return undefined;
+      if (s.pattern !== undefined && (typeof s.pattern !== 'boolean' || (s.pattern && s.running))) return undefined;
+      if (s.front !== undefined && (typeof s.front !== 'boolean' || typeof s.deviceId !== 'string')) return undefined;
       return s;
     } catch (_) {
       return undefined;
@@ -199,8 +204,8 @@ export class RtspServer {
     return rtspIsRecording(this.handle);
   }
 
-  stopRecord(): void {
-    rtspStopRecord(this.handle);
+  stopRecord(): boolean {
+    return rtspStopRecord(this.handle);
   }
 
   takeSnapshot(filePath: string): boolean {

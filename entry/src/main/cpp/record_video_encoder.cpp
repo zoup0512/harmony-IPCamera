@@ -271,7 +271,10 @@ struct RecordVideoEncoder::Impl {
       while (!audio.empty() && audio.front().pts < item.pts) {
         audioBytes -= audio.front().bytes.size(); audio.pop_front();
       }
-      Push(config, item.pts, AVCODEC_BUFFER_FLAGS_CODEC_DATA); inputKey = true; skipInputLeading = true;
+      Push(config, item.pts, AVCODEC_BUFFER_FLAGS_CODEC_DATA);
+      inputKey = true;
+      skipInputLeading = true;
+      progress = Clock::now();
     } else if (skipInputLeading && pic.leading) return;
     else skipInputLeading = false;
     Require(submitted.size() < 128 && submitted.insert(item.pts).second, "recording decoder stalled or duplicate PTS");
@@ -280,6 +283,8 @@ struct RecordVideoEncoder::Impl {
   void Run() {
     std::string failure;
     try {
+      // Allow a full source GOP only while waiting to start the decoder.
+      const auto firstKeyWait = std::max(15000ms, std::chrono::milliseconds(input.gopMs) + 2s);
       progress = Clock::now();
       for (;;) {
         Item item{}; bool stop;
@@ -294,7 +299,8 @@ struct RecordVideoEncoder::Impl {
         if (!item.bytes.empty()) Handle(std::move(item));
         Pump();
         Require(!decoderEos && !encoderEos, "unexpected recording codec EOS");
-        Require(Clock::now() - progress < 15s, "recording timed out waiting for random access or encoded video");
+        Require(Clock::now() - progress < (inputKey ? 15s : firstKeyWait),
+                "recording timed out waiting for random access or encoded video");
       }
       if (inputKey) {
         Push({}, 0, AVCODEC_BUFFER_FLAGS_EOS);

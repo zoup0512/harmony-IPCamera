@@ -220,6 +220,9 @@ bool StreamRecorder::Start(const std::string& filePath, int rotation, ErrorSink 
 }
 
 void StreamRecorder::WriterLoop() {
+  using namespace std::chrono;
+  const auto firstVideoDeadline = steady_clock::now() +
+      std::max(milliseconds(15000), milliseconds(activeOptions_.sourceGopMs) + seconds(2));
   std::vector<Item> startupPending;
   startupPending.reserve(kQueueLimit);
   VideoParams videoParams;
@@ -276,6 +279,13 @@ void StreamRecorder::WriterLoop() {
 
   refreshVideoParams();
   while (!fatal) {
+    // Opening a muxer (even with AAC already available) does not mean a video
+    // sample was accepted. Check even when the producer never lets the queue idle.
+    if (lastVideoPtsUs_ < 0 && steady_clock::now() >= firstVideoDeadline && accepting_.load()) {
+      ReportFatalError("recording timed out waiting for a video keyframe");
+      fatal = true;
+      break;
+    }
     std::deque<Item> local;
     bool stopping = false;
     {
@@ -285,10 +295,13 @@ void StreamRecorder::WriterLoop() {
                seenVideoParamsGeneration != videoParamsGeneration_;
       };
       if (!ready()) {
-        const auto graceDeadline = startupWall + kStartupGrace;
-        if (!started_ && startupWallSet && !audioSeen &&
-            std::chrono::steady_clock::now() < graceDeadline) {
-          queueCv_.wait_until(lk, graceDeadline, ready);
+        if (lastVideoPtsUs_ < 0) {
+          auto deadline = firstVideoDeadline;
+          const auto graceDeadline = startupWall + kStartupGrace;
+          if (!started_ && startupWallSet && !audioSeen && steady_clock::now() < graceDeadline) {
+            deadline = std::min(deadline, graceDeadline);
+          }
+          queueCv_.wait_until(lk, deadline, ready);
         } else {
           queueCv_.wait(lk, ready);
         }
@@ -624,7 +637,7 @@ bool StreamRecorder::RotateSegment(const VideoParams& videoParams, bool audioSee
 }
 
 bool StreamRecorder::CloseSegment(CloseReason reason, bool publish) {
-  const bool hasSamples = started_ && segmentBytes_ > 0;
+  const bool hasVideo = started_ && lastVideoPtsUs_ >= 0 && segmentBytes_ > 0;
   std::string completedPath;
   std::string error;
   uint64_t size = 0;
@@ -641,16 +654,24 @@ bool StreamRecorder::CloseSegment(CloseReason reason, bool publish) {
   videoTrack_ = -1;
   audioTrack_ = -1;
   if (outputFd_ >= 0) {
-    if (publish && hasSamples && error.empty()) {
-      completedPath = SegmentPath(filePath_, segmentIndex_);
-      struct stat st {}, named {};
-      // An unlinked or replaced file may still be nonempty through its open fd.
-      if (fstat(outputFd_, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0 &&
-          lstat(completedPath.c_str(), &named) == 0 && S_ISREG(named.st_mode) &&
-          st.st_dev == named.st_dev && st.st_ino == named.st_ino) {
+    completedPath = SegmentPath(filePath_, segmentIndex_);
+    std::lock_guard<std::mutex> lock(ArchiveMutationMutex());
+    struct stat st {}, named {};
+    const bool sameFile = fstat(outputFd_, &st) == 0 && S_ISREG(st.st_mode) &&
+                          lstat(completedPath.c_str(), &named) == 0 && S_ISREG(named.st_mode) &&
+                          st.st_dev == named.st_dev && st.st_ino == named.st_ino;
+    // A muxer can write headers and a trailer without ever accepting a keyframe.
+    // Remove only our still-locked file while the descriptor pins its identity.
+    if (!hasVideo || (sameFile && st.st_size == 0)) {
+      if (publish && error.empty()) error = hasVideo ? "empty recording" : "recording ended without a video keyframe";
+      if (sameFile && unlink(completedPath.c_str()) != 0) {
+        error += " failed to remove empty recording, errno=" + std::to_string(errno);
+      }
+    } else if (publish && error.empty()) {
+      if (sameFile && st.st_size > 0) {
         size = static_cast<uint64_t>(st.st_size);
       } else {
-        error = "finalized recording is missing, unreadable or empty";
+        error = "finalized recording is missing or unreadable";
       }
     }
     if (close(outputFd_) != 0 && error.empty()) error = "close output failed, errno=" + std::to_string(errno);
@@ -705,7 +726,7 @@ void StreamRecorder::FeedAudio(const uint8_t* adts, size_t size, int64_t tsUs) {
   Enqueue(std::move(item));
 }
 
-void StreamRecorder::Stop() {
+bool StreamRecorder::Stop() {
   { // Change the wait predicate under its mutex, including Stop-before-first-sample.
     std::lock_guard<std::mutex> lk(queueMu_);
     accepting_.store(false);
@@ -713,7 +734,7 @@ void StreamRecorder::Stop() {
   queueCv_.notify_all();
 
   if (writerThread_.joinable()) {
-    if (writerThread_.get_id() == std::this_thread::get_id()) return;
+    if (writerThread_.get_id() == std::this_thread::get_id()) return false;
     writerThread_.join();
   }
   CloseSegment(CloseReason::Stop, true);  // normally already drained and closed by the writer
@@ -724,12 +745,11 @@ void StreamRecorder::Stop() {
     std::lock_guard<std::mutex> lk(queueMu_);
     queue_.clear();
   }
-  {
-    std::lock_guard<std::mutex> lk(errMu_);
-    onError_ = nullptr;
-  }
   OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "recording stopped: %{public}s",
                filePath_.c_str());
+  std::lock_guard<std::mutex> lk(errMu_);
+  onError_ = nullptr;
+  return !errorReported_;
 }
 
 }  // namespace ipcam

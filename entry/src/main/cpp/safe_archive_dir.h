@@ -8,6 +8,8 @@
 #include <memory>
 #include <string>
 
+#include "archive_writer_lock.h"
+
 namespace ipcam {
 
 // Both HTTP callbacks share this pinned directory for one server registration.
@@ -35,6 +37,22 @@ class SafeArchiveDir {
   int OpenDirectory(bool motion) const {
     // Even for the root, open a new file description: dup would share readdir's offset.
     return ::openat(root_.value, motion ? "MD" : ".", kDirectory);
+  }
+
+  static int OpenReadable(int directory, const std::string& file, struct stat& st) {
+    // Serialize with creation so a reader cannot win the race before LOCK_EX.
+    std::lock_guard<std::mutex> lock(ArchiveMutationMutex());
+    struct stat named{};
+    if (::fstatat(directory, file.c_str(), &named, AT_SYMLINK_NOFOLLOW) != 0 ||
+        !S_ISREG(named.st_mode)) return -1;
+    Fd fd(::openat(directory, file.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK));
+    if (fd.value < 0 || ::flock(fd.value, LOCK_SH | LOCK_NB) != 0 ||
+        ::fstat(fd.value, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 ||
+        st.st_dev != named.st_dev || st.st_ino != named.st_ino) return -1;
+    // Recorders only create new files. The fd pins this completed inode during
+    // download without blocking a subsequent cloud archive pin.
+    if (::flock(fd.value, LOCK_UN) != 0) return -1;
+    return fd.release();
   }
 
 public:
@@ -74,12 +92,12 @@ public:
       dir.release();  // now owned by closedir
       while (const dirent* ent = ::readdir(stream.get())) {
         const std::string file(ent->d_name);
+        if (!ValidBasename(file, motion)) continue;
         struct stat st{};
-        if (ValidBasename(file, motion) &&
-            ::fstatat(::dirfd(stream.get()), file.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISREG(st.st_mode)) {
-          if (motion) out += "MD/";
-          out += file + " " + std::to_string(st.st_size) + "\n";
-        }
+        Fd fd(OpenReadable(::dirfd(stream.get()), file, st));
+        if (fd.value < 0) continue;
+        if (motion) out += "MD/";
+        out += file + " " + std::to_string(st.st_size) + "\n";
       }
     }
     return out;
@@ -93,9 +111,7 @@ public:
     if (!ValidBasename(file, motion)) return -1;
     Fd dir(OpenDirectory(motion));
     struct stat st{};
-    if (dir.value < 0 || ::fstatat(dir.value, file.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(st.st_mode)) return -1;
-    Fd fd(::openat(dir.value, file.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK));
-    return fd.value >= 0 && ::fstat(fd.value, &st) == 0 && S_ISREG(st.st_mode) ? fd.release() : -1;
+    return dir.value < 0 ? -1 : OpenReadable(dir.value, file, st);
   }
 };
 

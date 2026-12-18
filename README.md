@@ -51,8 +51,9 @@ export DEVECO_SDK_HOME="C:/Program Files/Huawei/DevEco Studio/sdk"
   --mode module -p product=default assembleHap --no-daemon
 ```
 
-1. DevEco Studio 打开工程,File → Project Structure → Signing Configs 勾选
-   **Automatically generate signature**，或使用已配置且获该设备授权的调试签名。安装 `entry/build/default/outputs/default/entry-default-signed.hap`，不要把 `-unsigned.hap` 当作可直接安装的包。
+1. Hvigor 读取工程根目录的 `signing.local.json` 自动签名。该文件已由 Git 忽略，缺少签名配置时默认构建未签名包。
+   首次配置可用 DevEco Studio 的 File → Project Structure → Signing Configs 生成调试签名，再将 `app.signingConfigs` 中的签名对象（含 `name`、`type`、`material`）移入该文件，并移除 `build-profile.json5` 中对应的产品签名引用。
+   安装 `entry/build/default/outputs/default/entry-default-signed.hap`。
 2. 运行到真机/模拟器(需与 PC 同一 WLAN)。
 3. 默认首页是摄像头列表。要观看远端设备，添加地址后点设备进入播放器；要把本机当作摄像头，先进入**本机服务端**，再启动服务和相机。只验证 RTSP 协议时，也可以用测试图案代替相机。
 4. PC 验证:

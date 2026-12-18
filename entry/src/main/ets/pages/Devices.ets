@@ -1,11 +1,12 @@
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { BusinessError } from '@kit.BasicServicesKit';
+import { curves } from '@kit.ArkUI';
 import { scanBarcode, scanCore } from '@kit.ScanKit';
 import { DeviceDraft, DeviceItem, deleteDevice, fitsDeviceStore, listDevices, publicEndpoint, readDevice,
   readDeviceQr, saveDevice } from '../util/DeviceStore';
 
-import { HM_BG, HM_BRAND, HM_BRAND_TINT, HM_CARD, HM_FILL, HM_ICON_BUTTON, HM_MASK, HM_ON_BRAND, HM_POPUP,
+import { HM_BG, HM_BRAND, HM_BRAND_TINT, HM_CARD, HM_FILL, HM_ICON_BUTTON, HM_ON_BRAND, HM_POPUP,
   HM_TEXT, HM_TEXT_SECONDARY, HM_TEXT_TERTIARY, HM_TITLE_BAR_HEIGHT, hmCard, hmInput, hmPrimaryButton,
   hmSecondaryButton } from '../components/HarmonyTheme';
 
@@ -13,6 +14,16 @@ import { HM_BG, HM_BRAND, HM_BRAND_TINT, HM_CARD, HM_FILL, HM_ICON_BUTTON, HM_MA
 let checkedAutoStart = false;
 const FAB_SIZE = 56;
 const FAB_MARGIN = 16;
+const ADD_CHOICE_SIZE = 40;
+const ADD_CHOICE_GAP = 14;
+const ADD_CHOICE_PADDING = 4;
+const ADD_CHOICE_COUNT = 3;
+const ADD_CHOICE_STAGGER = 50;
+const ADD_CHOICE_DURATION = 200;
+const ADD_ROTATION_DURATION = 300;
+const ADD_CHOICES_HEIGHT = ADD_CHOICE_COUNT * ADD_CHOICE_SIZE + (ADD_CHOICE_COUNT - 1) * ADD_CHOICE_GAP +
+  2 * ADD_CHOICE_PADDING;
+const ADD_CHOICES_BOTTOM = FAB_MARGIN + FAB_SIZE + ADD_CHOICE_GAP - ADD_CHOICE_PADDING;
 const SERVICE_HEIGHT = 54;
 
 @Entry
@@ -32,6 +43,7 @@ struct Devices {
   @State rowMenuId: string = '';
   @State fabHidden: boolean = false;
   @State pageWidth: number = 360;
+  @State homeHeight: number = 360;
   private firstRow: number = 0;
   private editId: string = '';
   private generation: number = 0;
@@ -250,6 +262,33 @@ struct Devices {
     }
   }
 
+  // FloatingActionMenu opens from the main button upward and closes from the top down.
+  addChoiceDelay(index: number, opening: boolean): number {
+    return (opening ? ADD_CHOICE_COUNT - index : index) * ADD_CHOICE_STAGGER;
+  }
+
+  chooseAddAction(action: () => void): void {
+    if (!this.adding) return;
+    this.adding = false;
+    action();
+  }
+
+  addLabelTransition(index: number): TransitionEffect {
+    const openDelay = this.addChoiceDelay(index, true);
+    const closeDelay = this.addChoiceDelay(index, false);
+    // Match the separate slide and fade timings in Android's fab_slide_*_right animations.
+    const overshoot = curves.cubicBezierCurve(1 / 3, 5 / 3, 2 / 3, 1);
+    const accelerate = curves.customCurve((time: number) => Math.pow(time, 5));
+    return TransitionEffect.asymmetric(
+      TransitionEffect.translate({ x: this.pageWidth * 0.15 })
+        .animation({ duration: ADD_CHOICE_DURATION, delay: openDelay, curve: overshoot })
+        .combine(TransitionEffect.opacity(0).animation({ duration: 300, delay: openDelay, curve: overshoot })),
+      TransitionEffect.translate({ x: this.pageWidth * 0.30 })
+        .animation({ duration: ADD_CHOICE_DURATION, delay: closeDelay, curve: accelerate })
+        .combine(TransitionEffect.opacity(0).animation({ duration: 150, delay: closeDelay, curve: accelerate }))
+    );
+  }
+
   @Builder
   editor() {
     Column() {
@@ -392,43 +431,66 @@ struct Devices {
   }
 
   @Builder
-  addChoice(label: Resource, symbol: Resource, available: boolean, action: () => void) {
-    Button({ type: ButtonType.Normal }) {
-      Row({ space: 12 }) {
-        this.icon(symbol, 20, HM_TEXT)
-        Text(label).fontSize(16).fontColor(HM_TEXT).layoutWeight(1).maxLines(2)
-      }.width('100%').padding({ left: 12, right: 12 }).constraintSize({ minHeight: 48 })
-    }.width('100%').height('auto').padding(0).borderRadius(12).backgroundColor(Color.Transparent)
-      .enabled(available).accessibilityText(label)
-      .onClick(() => { this.adding = false; action(); })
+  addChoice(index: number, label: Resource, symbol: Resource, available: boolean, action: () => void) {
+    Row({ space: 10 }) {
+      if (this.adding) {
+        Text(label).fontSize(14).fontColor(HM_TEXT).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .padding({ left: 8, right: 8, top: 4, bottom: 4 }).borderRadius(4).backgroundColor(HM_POPUP)
+          .flexShrink(1).enabled(available).accessibilityLevel('no')
+          .onClick(() => this.chooseAddAction(action)).transition(this.addLabelTransition(index))
+      }
+      Button({ type: ButtonType.Circle }) { this.icon(symbol, 20, HM_ON_BRAND) }
+        .width(ADD_CHOICE_SIZE).height(ADD_CHOICE_SIZE).padding(0).flexShrink(0)
+        .backgroundColor(HM_BRAND).shadow(ShadowStyle.OUTER_DEFAULT_XS)
+        .enabled(available).focusable(this.adding && available).accessibilityText(label)
+        .onClick(() => this.chooseAddAction(action))
+        .scale({ x: this.adding ? 1 : 0, y: this.adding ? 1 : 0 })
+        .animation({ duration: ADD_CHOICE_DURATION, delay: this.addChoiceDelay(index, this.adding),
+          curve: this.adding ? curves.cubicBezierCurve(1 / 3, 5 / 3, 2 / 3, 1) :
+            curves.customCurve((time: number) => Math.pow(time, 5)) })
+    }.width('100%').height(ADD_CHOICE_SIZE).justifyContent(FlexAlign.End)
+  }
+
+  @Builder
+  addDismissArea() {
+    Column().width('100%').height('100%').backgroundColor(Color.Transparent).accessibilityLevel('no')
+      .onClick(() => { this.adding = false; })
   }
 
   @Builder
   addChoices() {
     Scroll() {
-      Column() {
-        this.addChoice($r('app.string.home_ui_add_onvif'), $r('sys.symbol.dot_radiowaves_left_and_right'), true,
-          () => { this.open('pages/OnvifScan'); })
-        this.addChoice($r('app.string.home_ui_add_ip'), $r('sys.symbol.square_and_pencil'), true,
-          () => { this.startEditor('', { name: '', url: '' }); })
-        this.addChoice(this.canScan ? $r('app.string.home_ui_scan_qr') : $r('app.string.home_ui_scan_unavailable'),
-          $r('sys.symbol.qrcode'), this.canScan, () => { this.scan(); })
-      }.width('100%').padding(4)
-    }.scrollBar(BarState.Off)
+      Stack() {
+        if (this.adding) { this.addDismissArea() }
+        Column({ space: ADD_CHOICE_GAP }) {
+          this.addChoice(0, $r('app.string.home_ui_add_onvif'), $r('sys.symbol.dot_radiowaves_left_and_right'), true,
+            () => { this.open('pages/OnvifScan'); })
+          this.addChoice(1, $r('app.string.home_ui_add_ip'), $r('sys.symbol.square_and_pencil'), true,
+            () => { this.startEditor('', { name: '', url: '' }); })
+          this.addChoice(2, this.canScan ? $r('app.string.home_ui_scan_qr') : $r('app.string.home_ui_scan_unavailable'),
+            $r('sys.symbol.qrcode'), this.canScan, () => { this.scan(); })
+        }.width('100%').padding(ADD_CHOICE_PADDING)
+      }.width('100%').height(ADD_CHOICES_HEIGHT)
+    }.width(Math.max(1, Math.min(320, this.pageWidth - 2 * FAB_MARGIN)))
+      .height(Math.max(0, Math.min(ADD_CHOICES_HEIGHT, this.homeHeight - ADD_CHOICES_BOTTOM)))
+      .margin({ right: FAB_MARGIN + (FAB_SIZE - ADD_CHOICE_SIZE) / 2 - ADD_CHOICE_PADDING,
+        bottom: ADD_CHOICES_BOTTOM })
+      .scrollBar(BarState.Off)
+      .hitTestBehavior(this.adding ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS)
+      .accessibilityLevel(this.adding ? 'auto' : 'no-hide-descendants')
   }
 
   @Builder
   fab() {
     Button({ type: ButtonType.Circle }) {
-      this.icon(this.adding ? $r('sys.symbol.xmark') : $r('sys.symbol.plus'), 24, HM_ON_BRAND)
+      SymbolGlyph($r('sys.symbol.plus')).fontSize('24vp').fontColor([HM_ON_BRAND]).accessibilityLevel('no')
+        .rotate({ z: 1, angle: this.adding ? -135 : 0 })
+        .animation({ duration: ADD_ROTATION_DURATION, curve: this.adding ?
+          curves.cubicBezierCurve(1 / 3, 5 / 3, 2 / 3, 1) : curves.cubicBezierCurve(1 / 3, 0, 2 / 3, -2 / 3) })
     }.width(FAB_SIZE).height(FAB_SIZE).padding(0).backgroundColor(HM_BRAND).shadow(ShadowStyle.OUTER_DEFAULT_MD)
       .margin({ right: FAB_MARGIN, bottom: FAB_MARGIN })
       .accessibilityText(this.adding ? $r('app.string.home_ui_close_add') : $r('app.string.dm_add_device'))
       .onClick(() => { this.adding = !this.adding; })
-      .bindPopup(this.adding, { builder: this.addChoices, placement: Placement.TopRight, targetSpace: 12,
-        width: Math.max(1, Math.min(240, this.pageWidth - 32)), enableArrow: false, popupColor: HM_POPUP,
-        backgroundBlurStyle: BlurStyle.NONE, radius: 20, mask: { color: HM_MASK }, focusable: true, autoCancel: true,
-        onStateChange: (event) => { if (!event.isVisible) this.adding = false; } })
   }
 
   @Builder
@@ -448,7 +510,14 @@ struct Devices {
       }.width('100%').padding({ left: 16, right: 16, top: 8, bottom: 8 })
     }.width('100%').height('auto').constraintSize({ minHeight: SERVICE_HEIGHT }).padding(0)
       .borderRadius({ topLeft: 24, topRight: 24 }).backgroundColor(HM_CARD).shadow(ShadowStyle.OUTER_DEFAULT_XS)
-      .accessibilityText($r('app.string.home_ui_local_service')).onClick(() => this.open('pages/Index'))
+      .accessibilityText($r('app.string.home_ui_local_service')).accessibilityLevel(this.adding ? 'no' : 'auto')
+      .onClick(() => {
+        if (this.adding) {
+          this.adding = false;
+        } else {
+          this.open('pages/Index');
+        }
+      })
   }
 
   build() {
@@ -456,11 +525,18 @@ struct Devices {
       if (this.editing) {
         Scroll() { this.editor() }.width('100%').height('100%').align(Alignment.TopStart)
       } else {
-        this.homeToolbar()
         Stack({ alignContent: Alignment.BottomEnd }) {
-          this.listArea()
-          if (!this.fabHidden) { this.fab() }
+          Column() {
+            this.homeToolbar()
+            Stack() { this.listArea() }.layoutWeight(1).width('100%')
+          }.width('100%').height('100%').accessibilityLevel(this.adding ? 'no-hide-descendants' : 'auto')
+          if (this.adding) { this.addDismissArea() }
+          if (!this.fabHidden) {
+            this.addChoices()
+            this.fab()
+          }
         }.layoutWeight(1).width('100%').clip(true)
+          .onAreaChange((_old: Area, area: Area) => { this.homeHeight = Number(area.height); })
         this.serviceBar()
       }
     }.width('100%').height('100%').backgroundColor(HM_BG).enabled(!this.busy)

@@ -459,8 +459,9 @@ test('independent recording is validated before permission; owned mic closes, ex
   const {page,calls} = rig({settings:{recordAudioMode:2,recordVideoMode:2,recordBitrateKbps:'4000',recordGopMs:'2000'}});
   let writer=false, received;
   page.server.startRecord=(path,options)=>{received={...options};writer=true;return true};
-  page.server.isRecording=()=>writer; page.server.stopRecord=()=>{writer=false};
+  page.server.isRecording=()=>writer; page.server.stopRecord=()=>{writer=false;return true};
   page.aboutToAppear(); page.onPageShow(); page.onStartServer();
+  await page.requestCameraStart();
   page.recordGopMs='1'; await page.onToggleRecord(); assert.equal(writer,false); assert.ok(!calls.includes('mic'));
   page.recordGopMs='2000'; await page.onToggleRecord(); assert.equal(writer,true); assert.ok(page.micRunning);
   assert.deepEqual(received,{fourGbLimit:true,segmentMinutes:10,includeAudio:true,videoMime:'video/hevc',videoBitrate:4000000,gopMs:2000});
@@ -471,6 +472,7 @@ test('independent recording is validated before permission; owned mic closes, ex
 
 test('stop during mic permission invalidates the manual recording ticket', async () => {
   const {page,calls}=rig({settings:{recordAudioMode:2}}); page.aboutToAppear();page.onPageShow();page.onStartServer();
+  await page.requestCameraStart();
   const ask=gate();page.requestCapturePermission=()=>ask.promise;page.server.startRecord=()=>assert.fail('stale recorder');
   const start=page.onToggleRecord();assert.equal(page.recordStarting,true);page.onStopServer();ask.resolve(true);await start;
   assert.ok(!calls.includes('mic'));assert.equal(page.recording,false);assert.equal(page.recordStarting,false);
@@ -488,6 +490,7 @@ test('legacy password is off until explicitly confirmed; changing a preference d
 
 test('manual recording permission returned after hide/show cannot open a writer', async () => {
   const { page } = openCameraService();
+  await page.requestCameraStart();
   const permission = gate(); page.recordAudio = 2;
   page.requestCapturePermission = () => permission.promise;
   let starts = 0; page.server.startRecord = () => { starts++; return true; };
@@ -517,6 +520,137 @@ test('hidden/visible repair does not interrupt an active recorder or mark a busy
   const {page,calls}=openCameraService();await page.requestCameraStart();page.recording=true;page.server.isRecording=()=>true;
   page.onPageHide();page.onPageShow();await next();assert.equal(calls.filter(x=>x==='camera').length,1);
   assert.ok(page.recording);assert.ok(page.cameraRunning);page.selectFacing(1);assert.equal(page.facingIdx,0);
+});
+
+test('armed motion survives returning from a subpage without restarting the camera', async () => {
+  const { page, calls } = openCameraService();
+  await page.requestCameraStart();
+  page.onToggleMotion();
+  page.onPageHide();
+  page.onPageShow();
+  await next();
+  assert.ok(page.cameraRunning && page.motionEnabled);
+  assert.equal(calls.filter(c => c === 'camera').length, 1);
+  assert.ok(!calls.includes('stopCamera'));
+});
+
+test('a native busy response keeps the actual camera, settings and label, even at generation zero', async () => {
+  const { page, remote, settings } = openCameraService();
+  const names = [];
+  page.server.setOsdDeviceName = name => names.push(name);
+  page.server.cameraDevices = () => '[{"id":"wide","front":false},{"id":"selfie","front":true}]';
+  page.server.cameraResolutions = () => '[{"width":1280,"height":720},{"width":640,"height":480}]';
+  await page.requestCameraStart();
+  remote.state = JSON.stringify({ generation: 0, running: true, front: false, deviceId: 'wide', width: 1280, height: 720 });
+  page.server.startCamera = () => false;
+  page.selectFacing(1);
+  await next();
+  assert.ok(page.cameraRunning);
+  assert.equal(page.activeDeviceId, 'wide');
+  assert.equal(page.facingIdx, 0);
+  assert.equal(settings.facing, undefined);
+  assert.deepEqual(names, ['wide']);
+  assert.equal(page.serviceNotice, strings.srv_camera_busy);
+  page.selectResolution({width:640, height:480});
+  await next();
+  assert.equal(page.cameraWidth, 1280);
+  assert.equal(settings.cameraSize_0, '1280x720');
+  page.selectCodec(1);
+  await next();
+  assert.equal(page.codecIdx, 0);
+  assert.equal(settings.codec, undefined);
+  publishState(remote, 0, 0, 0);
+  await page.requestCameraStart();
+  assert.equal(page.cameraRunning, false);
+  assert.equal(page.activeDeviceId, '');
+  assert.equal(page.serviceNotice, strings.srv_camera_failed);
+});
+
+test('rejected camera start preserves an active test pattern', async () => {
+  const { page, remote } = openCameraService();
+  page.patternRunning = true;
+  remote.state = JSON.stringify({generation:0, running:false, pattern:true, width:0, height:0});
+  page.server.startCamera = () => false;
+  await page.requestCameraStart();
+  assert.ok(page.patternRunning && !page.cameraRunning);
+});
+
+test('a remote lens switch refreshes the selection, label and FPS key without overwriting local preferences', async () => {
+  const { page, remote, settings } = openCameraService();
+  await page.requestCameraStart();
+  let label;
+  page.server.setOsdDeviceName = id => { label = id; };
+  settings.fps_selfie_1280x720 = '15-30';
+  remote.fps = '{"ranges":[{"min":15,"max":30}],"active":{"min":30,"max":30}}';
+  const applied = [];
+  page.server.cameraSetCaptureFps = (min, max) => {
+    applied.push([min, max]);
+    return true;
+  };
+  remote.state = JSON.stringify({generation:1, running:true, front:true, deviceId:'selfie', width:1280, height:720});
+  sizeBroadcast(page);
+  assert.equal(page.facingIdx, 1);
+  assert.equal(page.deviceId, 'selfie');
+  assert.equal(label, 'selfie');
+  assert.equal(page.fpsPreference(), 'fps_selfie_1280x720');
+  assert.deepEqual(applied, [[15, 30]]);
+  assert.equal(settings.facing, undefined);
+  page.selectFacing(0);
+  await next();
+  assert.equal(settings.facing, 0);
+});
+
+test('manual recording and publishing require a source, and both accept a running pattern', async () => {
+  const { page, calls } = openCameraService();
+  page.rtmpUrl = 'rtmp://example.invalid/app/live';
+  let writes = 0;
+  page.server.startRecord = () => { ++writes; return true; };
+  await page.onToggleRecord();
+  assert.equal(page.serviceNotice, strings.srv_video_required);
+  assert.equal(writes, 0);
+  assert.equal(page.recordTicket, 0);
+  page.onStartRtmp();
+  await next();
+  assert.equal(page.rtmpState, 'idle');
+  assert.ok(!calls.includes('rtmp'));
+  page.server.startTestPattern = () => true;
+  page.onStartPattern();
+  await page.onToggleRecord();
+  assert.equal(writes, 1);
+  page.onStartRtmp();
+  await next();
+  assert.equal(page.rtmpState, 'publishing');
+});
+
+test('a mic grant arriving after hide cannot open a mic or request a background task', async () => {
+  for (const resume of [false, true]) {
+    const {page, calls} = openCameraService();
+    const permission = gate();
+    page.requestCapturePermission = () => permission.promise;
+    const start = page.onStartMic();
+    page.onPageHide();
+    if (resume) page.onPageShow();
+    permission.resolve(true);
+    await start;
+    await next();
+    assert.ok(!page.micRunning && !page.micStarting);
+    assert.ok(!calls.includes('mic') && !calls.includes('bg:start'));
+  }
+});
+
+test('stop without a decodable first frame reports failure instead of a completed clip', async () => {
+  for (const action of ['onToggleRecord', 'onToggleMotion', 'onStopServer']) {
+    const {page} = openCameraService();
+    await page.requestCameraStart();
+    page.server.startRecord = () => true;
+    page.server.isRecording = () => true;
+    page.server.stopRecord = () => false;
+    await page.onToggleRecord();
+    await page[action]();
+    assert.equal(page.serviceNotice, strings.srv_record_interrupted, action);
+    assert.equal(page.recording, false);
+    assert.equal(page.recordTicket, 0);
+  }
 });
 
 test('completion routes only issued motion snapshots and native closed archives; disabled Download never copies', async () => {
@@ -578,6 +712,7 @@ test('TLS wrapper never downgrades, passes verified session token and cancels st
 test('explicit RTMP rejection beats simultaneous TLS close on the event, the poll, or both', async () => {
   for (const source of ['event', 'poll', 'event-with-snapshot']) {
     const {page, remote, timers} = rig(); page.aboutToAppear(); page.onPageShow(); page.onStartServer();
+    await page.requestCameraStart();
     const connecting = gate();
     page.server.startRtmp = () => { page.server.tlsPublisher = true; return connecting.promise; };
     page.rtmpUrl = 'rtmps://private.example/app/secret';
@@ -606,6 +741,7 @@ test('explicit RTMP rejection beats simultaneous TLS close on the event, the pol
 
 test('TLS verification error is a local non-retry failure, not cancellation; domain and key are never logged',async()=>{
   const {page,calls}=rig();page.aboutToAppear();page.onPageShow();page.onStartServer();
+  await page.requestCameraStart();
   page.rtmpUrl='rtmps://camera-private.example/app/private-key';
   page.server.startRtmp=async()=>{calls.push('secure-start');throw new Error('RTMPS certificate SAN mismatch')};
   page.onStartRtmp();await next();assert.equal(page.rtmpState,'idle');assert.equal(page.rtmpStatus,strings.srv_tls_failed);

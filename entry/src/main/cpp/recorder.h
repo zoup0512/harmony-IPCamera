@@ -41,6 +41,7 @@ class StreamRecorder {
     bool fourGbLimit = true;    // four_gb_limit
     int segmentMinutes = 10;    // each_segment_length, 0 disables time rotation
     bool includeAudio = true;   // accept shared AAC; never change the stream encoder
+    int sourceGopMs = 2000;     // allow one configured input GOP before declaring startup stalled
   };
 
   StreamRecorder() = default;
@@ -57,7 +58,8 @@ class StreamRecorder {
   // Path-only alternative to onCompleted. Configure before Start. An explicit
   // onCompleted argument overrides this default for that session.
   void SetArchiveSink(std::function<void(const std::string&)> sink);
-  void Stop();
+  // Drains and joins the writer. A failed or empty recording stays failed until Start.
+  bool Stop();
   bool IsRecording() const { return running_.load(); }
   bool IsWritingPath(const std::string& path) const {
     std::lock_guard<std::mutex> lock(pathMu_);

@@ -54,6 +54,10 @@ class CameraStreamer {
   // Serialize all control calls and geometry/list reads with ServerHolder::cameraMu.
   int CaptureWidth() const { return IsRunning() ? config_.width : 0; }
   int CaptureHeight() const { return IsRunning() ? config_.height : 0; }
+  bool IsFront() const { return IsRunning() && config_.front; }
+  std::string DeviceId() const { return IsRunning() ? config_.deviceId : std::string{}; }
+  int GopMs() const { return IsRunning() ? config_.iFrameMs : 0; }
+  bool RequestKeyFrame();
   std::vector<std::pair<int, int>> AvailableResolutions() const;
   enum class ResizeResult { Unchanged, Changed, Rejected, Restored, Stopped };
   // Rejected/Unchanged leave the current encoder untouched. Restored normally
@@ -128,7 +132,13 @@ class CameraStreamer {
   // queued, never dropped or held by a sleeping callback: whichever side comes
   // second (a new frame or a free index) pushes. Stale frames are never repeated.
   struct FreeInput { uint32_t index; OH_AVBuffer* buffer; };
+  bool ReadInputLayout();
+  void PumpPendingFrame();
   bool PushFrame(const FreeInput& input, const uint8_t* frame, size_t size);
+  std::atomic<bool> layoutReady_{false};
+  size_t inputStride_ = 0;
+  size_t inputUvOffset_ = 0;
+  int32_t inputBytes_ = 0;
   std::mutex pendingMu_;
   std::condition_variable pendingCv_;
   bool hasPending_ = false;

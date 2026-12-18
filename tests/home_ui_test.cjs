@@ -66,11 +66,36 @@ test('scrolling down yields space; scrolling up restores add and never hides an 
   p.rowMenuId = 'x'; p.onPageHide(); assert.equal(p.rowMenuId, ''); assert.equal(p.adding, false);
 });
 
-test('the add button floats inside the list above the separate server button', () => {
+test('the add menu floats above the server button and has a tap-to-dismiss layer', () => {
   const build = source.slice(source.indexOf('  build()'));
-  assert.match(build, /Stack\(\{ alignContent: Alignment.BottomEnd \}\) \{\s*this\.listArea\(\)\s*if \(!this\.fabHidden\) \{ this\.fab\(\) \}\s*\}[^\n]*\s+this\.serviceBar\(\)/);
+  const layers = [...build.matchAll(/\bthis\.(listArea|addDismissArea|addChoices|fab|serviceBar)\(\)/g)];
+  assert.deepEqual(layers.map(match => match[1]), ['listArea', 'addDismissArea', 'addChoices', 'fab', 'serviceBar']);
+  assert.match(build, /if \(this\.adding\) \{ this\.addDismissArea\(\) \}/);
   assert.match(source, /\.contentEndOffset\(FAB_SIZE \+ FAB_MARGIN \+ 8\)/);
   assert.match(source,/onScrollStop\(\(\) => \{ this\.fabHidden = false/);
+});
+
+test('a collapsed add menu lets touches reach the list even while its children animate out', () => {
+  const choices = source.slice(source.indexOf('  addChoices()'), source.indexOf('  fab()'));
+  assert.match(choices, /\.hitTestBehavior\(this\.adding \? HitTestMode\.Default : HitTestMode\.BLOCK_DESCENDANTS\)/);
+});
+
+test('the add choices expand from the FAB up and close from the top down', () => {
+  const p = fixture().page();
+  const indexes = [0, 1, 2];
+  assert.deepEqual(indexes.map(i => p.addChoiceDelay(i, true)), [150, 100, 50]);
+  assert.deepEqual(indexes.map(i => p.addChoiceDelay(i, false)), [0, 50, 100]);
+  assert.match(source, /\.rotate\(\{ z: 1, angle: this\.adding \? -135 : 0 \}\)/);
+  assert.doesNotMatch(source, /\.bindPopup\(this\.adding/);
+});
+
+test('choosing an add action closes the menu before dispatch and ignores repeated taps', () => {
+  const p = fixture().page();
+  const action = () => assert.equal(p.adding, false);
+  p.adding = true;
+  p.chooseAddAction(action);
+  assert.equal(p.adding, false);
+  p.chooseAddAction(() => assert.fail('a closing choice must not dispatch again'));
 });
 
 test('add choices use the expected actions and all home labels are localized', () => {

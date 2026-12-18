@@ -66,9 +66,9 @@ class PageRecordingControls implements RecordingControls {
   startMic: () => boolean;
   stopMic: () => void;
   startRecord: (path: string, opts: RecordingSettings) => boolean;
-  stopRecord: () => void;
+  stopRecord: () => boolean;
   constructor(mic: () => boolean, generation: () => number, startMic: () => boolean, stopMic: () => void,
-    start: (path: string, opts: RecordingSettings) => boolean, stop: () => void) {
+    start: (path: string, opts: RecordingSettings) => boolean, stop: () => boolean) {
     this.micRunning = mic; this.micGeneration = generation; this.startMic = startMic; this.stopMic = stopMic;
     this.startRecord = start; this.stopRecord = stop;
   }
@@ -444,6 +444,7 @@ struct Index {
   onPageHide(): void {
     this.pageVisible = false;
     if (this.cameraStarting) { this.cameraGeneration++; this.cameraStarting = false; }
+    if (this.micStarting) { this.micGeneration++; this.micStarting = false; }
     if (this.recordStarting) this.releaseRecording();
     this.stopRemoteSizeTimer();
     if (this.rtmpState === 'waiting' || this.rtmpState === 'connecting') this.onStopRtmp();
@@ -655,7 +656,8 @@ struct Index {
     lanServiceAnnouncements(getContext(this)).stopAll();
     this.server.stopHttp();
     this.httpRunning = false;
-    this.releaseRecording();
+    const saved = this.releaseRecording();
+    if (this.recording && !saved) this.reportProblem(this.msg('srv_record_interrupted'));
     this.recording = false;
     this.onStopRtmp();
     this.endMicSession();
@@ -666,6 +668,7 @@ struct Index {
     this.server.stopTestPattern();
     this.patternRunning = false;
     this.cameraRunning = false;
+    this.activeDeviceId = '';
     this.refreshFps();
     this.micRunning = false;
     this.server.stop();
@@ -699,18 +702,30 @@ struct Index {
     else if (this.serviceNotice === message) this.serviceNotice = '';
   }
 
-  // The running encoder keeps its codec; never show a codec the stream is not using.
-  selectCodec(idx: number): void {
-    if (idx === this.codecIdx || this.cameraStarting || this.rejectBusyCameraChange()) return;
-    this.codecIdx = idx;
-    this.saveSetting('codec', idx);
-    this.loadCodecSettings();
-    if (this.cameraRunning) this.requestCameraStart();
+  // While running, defer both the edit and persistence until permission is resolved.
+  changeCameraSelection(apply: () => void, save: () => void): void {
+    if (this.cameraRunning) {
+      this.requestCameraStart(false, false, apply, save);
+      return;
+    }
+    apply();
+    save();
+    this.updateCameraLabel();
+    this.refreshCameraSizesIfGranted();
   }
 
-  async requestCameraStart(armMotion: boolean = false, resume: boolean = false): Promise<void> {
+  selectCodec(idx: number): void {
+    if (idx === this.codecIdx || this.cameraStarting || this.rejectBusyCameraChange()) return;
+    this.changeCameraSelection(() => {
+      this.codecIdx = idx;
+      this.loadCodecSettings();
+    }, () => this.saveSetting('codec', idx));
+  }
+
+  async requestCameraStart(armMotion: boolean = false, resume: boolean = false,
+    apply?: () => void, save?: () => void): Promise<void> {
     if (!this.running || !this.pageActive || !this.pageVisible || this.cameraStarting) return;
-    if (this.cameraChangeBusy()) {
+    if (this.cameraChangeBusy() || this.motionEnabled) {
       if (!resume) this.reportProblem(this.msg('srv_camera_busy'));
       return;
     }
@@ -725,24 +740,40 @@ struct Index {
     }
     // A foreground repair is not a user request to start a failed remote session.
     if (resume && this.syncRemoteCameraSize()) return;
-    if (!this.refreshCameraSizes()) {
-      this.appendLog(this.msg('srv_no_sizes'));
-      if (this.cameraRunning) this.onStopCamera();
+    if (this.cameraChangeBusy() || this.motionEnabled) return;
+    const desiredLayout = this.cameraRunning ? this.dualLayout : 0;
+    const oldFacing = this.facingIdx, oldId = this.deviceId, oldCodec = this.codecIdx;
+    const oldWidth = this.cameraWidth, oldHeight = this.cameraHeight, oldSizes = this.resolutions;
+    if (apply) apply();
+    const supported = this.refreshCameraSizes();
+    if (supported && !resume) this.markLocalCameraBoundary();
+    if (!supported || !this.startCameraNow()) {
+      this.facingIdx = oldFacing;
+      this.deviceId = oldId;
+      this.cameraWidth = oldWidth;
+      this.cameraHeight = oldHeight;
+      this.resolutions = oldSizes;
+      if (this.codecIdx !== oldCodec) {
+        this.codecIdx = oldCodec;
+        this.loadCodecSettings();
+      }
+      // A rejected change leaves the previous producer running without advancing
+      // the remote generation. A failed encoder start may have stopped it.
+      if (supported) this.syncRemoteCameraSize(true);
+      if (!supported) this.reportProblem(this.msg('srv_no_sizes'));
+      else if (!this.cameraRunning && !this.patternRunning) this.reportProblem(this.msg('srv_camera_failed'));
+      else if (!resume) this.reportProblem(this.msg('srv_camera_busy'));
       return;
     }
-    if (this.cameraChangeBusy()) return;
-    if (!resume) this.markLocalCameraBoundary();
-    const desiredLayout = this.cameraRunning ? this.dualLayout : 0;
-    this.cameraRunning = this.startCameraNow();
+    this.cameraRunning = true;
+    this.patternRunning = false;
+    if (save) save();
+    if (!this.activeDeviceId) this.updateCameraLabel();
     this.refreshFps();
-    if (this.cameraRunning) {
-      const pref = preferences.getPreferencesSync(getContext(this), { name: 'ipcamSettings' });
-      const layout = pref.getSync(`dualLayout_${this.activeDeviceId}`, desiredLayout) as number;
-      if (this.dualAvailable && Number.isInteger(layout) && layout >= 1 && layout <= 3) this.setDualLayout(layout);
-      if (this.cameraRunning) this.restoreCaptureControls(pref);
-    }
-    this.patternRunning = false; // Native replaces any test pattern even when camera setup fails.
-    if (!this.cameraRunning && this.motionEnabled) this.stopMotionMode('相机未启动，移动侦测已停止');
+    const pref = preferences.getPreferencesSync(getContext(this), { name: 'ipcamSettings' });
+    const layout = pref.getSync(`dualLayout_${this.activeDeviceId}`, desiredLayout) as number;
+    if (this.dualAvailable && Number.isInteger(layout) && layout >= 1 && layout <= 3) this.setDualLayout(layout);
+    if (this.cameraRunning) this.restoreCaptureControls(pref);
     this.appendLog(this.cameraRunning
       ? `相机 · ${CODECS[this.codecIdx]} · ${this.cameraWidth}×${this.cameraHeight}`
       : this.msg('srv_camera_failed'));
@@ -756,14 +787,25 @@ struct Index {
     if (state) this.remoteSizeGeneration = Math.max(this.remoteSizeGeneration, state.generation);
   }
 
-  syncRemoteCameraSize(): boolean {
+  syncRemoteCameraSize(force: boolean = false): boolean {
     if (!this.pageActive || !this.running || this.cameraStarting) return false;
     const state = this.server.cameraRemoteSizeState();
-    if (!state || state.generation <= this.remoteSizeGeneration) return false;
+    if (!state || state.generation < this.remoteSizeGeneration ||
+      (!force && state.generation === this.remoteSizeGeneration)) return false;
     this.remoteSizeGeneration = state.generation;
     this.cameraRunning = state.running;
+    this.patternRunning = state.pattern === true;
+    const previousDevice = this.activeDeviceId;
     if (state.running) {
-      this.patternRunning = false;
+      if (state.front !== undefined && state.deviceId !== undefined &&
+          (state.front !== (this.facingIdx === 1) || state.deviceId !== this.activeDeviceId)) {
+        this.facingIdx = state.front ? 1 : 0;
+        this.deviceId = state.deviceId;
+        this.activeDeviceId = state.deviceId;
+        this.updateCameraLabel();
+        this.devices = parseCameraDevices(this.server.cameraDevices());
+        this.resolutions = parseCameraResolutions(this.server.cameraResolutions(state.front, state.deviceId));
+      }
       this.cameraWidth = state.width;
       this.cameraHeight = state.height;
       // Use capture pixels, not OSD/encoded dimensions. The picker needs a matching entry
@@ -772,11 +814,15 @@ struct Index {
         const actual: CameraResolution = { width: state.width, height: state.height };
         this.resolutions = this.resolutions.concat([actual]);
       }
-    } else if (this.motionEnabled) {
-      this.stopMotionMode('相机未运行，移动侦测已停止');
+    } else {
+      this.activeDeviceId = '';
+      if (this.motionEnabled) this.stopMotionMode('相机未运行，移动侦测已停止');
     }
     // 0x0 means stopped, not a valid selection for the next local start.
     this.refreshFps();
+    if (state.running && this.activeDeviceId !== previousDevice) {
+      this.restoreCaptureControls(preferences.getPreferencesSync(getContext(this), { name: 'ipcamSettings' }));
+    }
     return true;
   }
 
@@ -832,24 +878,20 @@ struct Index {
   selectResolution(size: CameraResolution): void {
     if (this.dualLayout !== 0 || this.cameraStarting || this.rejectBusyCameraChange()) return;
     if (!this.resolutions.some((v: CameraResolution) => v.width === size.width && v.height === size.height)) return;
-    this.cameraWidth = size.width;
-    this.cameraHeight = size.height;
-    this.saveSetting(this.sizePreference(), `${size.width}x${size.height}`);
-    if (this.cameraRunning) this.requestCameraStart();
+    this.changeCameraSelection(() => {
+      this.cameraWidth = size.width;
+      this.cameraHeight = size.height;
+    }, () => this.saveSetting(this.sizePreference(), `${size.width}x${size.height}`));
   }
 
   selectFacing(idx: number): void {
     if (this.facingIdx === idx || this.dualLayout !== 0 || this.cameraStarting || this.rejectBusyCameraChange()) return;
-    this.facingIdx = idx;
-    this.saveSetting('facing', idx);
-    const pref = preferences.getPreferencesSync(getContext(this), { name: 'ipcamSettings' });
-    this.deviceId = pref.getSync(`cameraDevice_${idx}`, '') as string;
-    this.updateCameraLabel();
-    this.loadPreferredSize();
-    this.resolutions = [];
-    this.fpsInfo = { ranges: [] };
-    if (this.cameraRunning) this.requestCameraStart();
-    else this.refreshCameraSizesIfGranted();
+    this.changeCameraSelection(() => {
+      this.facingIdx = idx;
+      const pref = preferences.getPreferencesSync(getContext(this), { name: 'ipcamSettings' });
+      this.deviceId = pref.getSync(`cameraDevice_${idx}`, '') as string;
+      this.loadPreferredSize();
+    }, () => this.saveSetting('facing', idx));
   }
 
   sizePreference(): string {
@@ -863,13 +905,14 @@ struct Index {
   selectDevice(device: CameraDeviceOption): void {
     if (this.cameraStarting || this.dualLayout !== 0 || this.rejectBusyCameraChange() || (device.id !== '' &&
         !this.devices.some((d: CameraDeviceOption) => d.id === device.id && d.front === device.front))) return;
-    if (device.id) this.facingIdx = device.front ? 1 : 0;
-    this.deviceId = device.id;
-    this.saveSetting('facing', this.facingIdx);
-    this.saveSetting(`cameraDevice_${this.facingIdx}`, device.id);
-    this.loadPreferredSize();
-    this.updateCameraLabel();
-    if (this.cameraRunning) this.requestCameraStart(); else this.refreshCameraSizesIfGranted();
+    this.changeCameraSelection(() => {
+      if (device.id) this.facingIdx = device.front ? 1 : 0;
+      this.deviceId = device.id;
+      this.loadPreferredSize();
+    }, () => {
+      this.saveSetting('facing', this.facingIdx);
+      this.saveSetting(`cameraDevice_${this.facingIdx}`, device.id);
+    });
   }
 
   videoMime(): string { return this.codecIdx === 1 ? 'video/hevc' : 'video/avc'; }
@@ -986,7 +1029,7 @@ struct Index {
     const id = this.deviceId || device?.id || '';
     const ok = this.server.startCamera(this.cameraWidth, this.cameraHeight, bitrate, this.videoMime(),
       this.facingIdx === 1, tuning.iFrameMs, id, this.encoderName, this.avcProfile, this.captureRotation, this.captureMirror);
-    this.activeDeviceId = ok ? id : '';
+    if (ok) this.activeDeviceId = id;
     if (ok && id) this.server.setOsdDeviceName(id);
     return ok;
   }
@@ -999,6 +1042,7 @@ struct Index {
     this.server.stopCamera();
     this.markLocalCameraBoundary();
     this.cameraRunning = false;
+    this.activeDeviceId = '';
     this.refreshFps();
     this.appendLog('camera stopped');
   }
@@ -1008,13 +1052,13 @@ struct Index {
       this.appendLog('start the server first');
       return;
     }
-    if (this.micStarting || this.micRunning || !this.pageActive) return;
+    if (this.micStarting || this.micRunning || !this.pageActive || !this.pageVisible) return;
     this.micStarting = true;
     const generation = ++this.micGeneration;
     const granted = await this.requestCapturePermission('ohos.permission.MICROPHONE');
     if (generation !== this.micGeneration) return;
     this.micStarting = false;
-    if (!granted) return;
+    if (!granted || !this.running || !this.pageVisible || !this.pageActive) return;
     this.startGrantedMic(generation);
   }
 
@@ -1076,9 +1120,14 @@ struct Index {
     this.appendLog(`RTMP：${this.rtmpStatus}`);
   }
 
+  videoSourceReady(): boolean {
+    return !this.cameraStarting && (this.cameraRunning || this.patternRunning);
+  }
+
   onStartRtmp(): void {
     if (!this.pageActive || !this.pageVisible) return;
     if (!this.running) { this.reportProblem(this.msg('srv_publish_requires_service')); return; }
+    if (!this.videoSourceReady()) { this.reportProblem(this.msg('srv_video_required')); return; }
     const url = this.rtmpUrl.trim();
     if (!canPublish(url)) { this.reportProblem(this.msg('srv_bad_target')); return; }
     this.serviceNotice = '';
@@ -1111,11 +1160,11 @@ struct Index {
     this.reportProblem(this.msg('srv_record_interrupted'));
   }
 
-  releaseRecording(): void {
+  releaseRecording(): boolean {
     const ticket = this.recordTicket;
     this.recordTicket = 0;
     this.recordStarting = false;
-    this.recorder.stop(ticket);
+    return this.recorder.stop(ticket);
   }
 
   recordingOptions(audio: boolean): RecordingSettings {
@@ -1144,13 +1193,15 @@ struct Index {
     if (this.recording) {
       this.syncRecordingState();
       if (!this.recording) return;
-      this.releaseRecording();
+      const saved = this.releaseRecording();
       this.stopManualRecordTimer();
       this.recording = false;
-      this.appendLog(this.msg('srv_record_done'));
+      if (saved) this.appendLog(this.msg('srv_record_done'));
+      else this.reportProblem(this.msg('srv_record_interrupted'));
       return;
     }
     if (!this.running || this.motionEnabled || !this.pageActive || !this.pageVisible || this.micStarting || !this.validRecordingVideo()) return;
+    if (!this.videoSourceReady()) { this.reportProblem(this.msg('srv_video_required')); return; }
     const ticket = this.recorder.reserve();
     if (!ticket) return;
     this.recordTicket = ticket;
@@ -1159,6 +1210,7 @@ struct Index {
     try {
       if (audio && !this.micRunning && !(await this.requestCapturePermission('ohos.permission.MICROPHONE'))) return;
       if (this.recordTicket !== ticket || !this.running || !this.pageActive || !this.pageVisible || this.motionEnabled) return;
+      if (!this.videoSourceReady()) { this.reportProblem(this.msg('srv_video_required')); return; }
       const ctx = getContext(this) as common.UIAbilityContext;
       this.recording = this.recorder.start(ticket, `${ctx.filesDir}/ipc_${this.motionTimestamp()}.mp4`, this.recordingOptions(audio));
       if (!this.recording) { this.reportProblem(this.msg('srv_record_failed')); return; }
@@ -1311,10 +1363,11 @@ struct Index {
       return;
     }
     if (this.recording || this.recordStarting) {
-      this.releaseRecording();
+      const saved = this.releaseRecording();
       this.recording = false;
       this.stopManualRecordTimer();
-      this.appendLog('manual recording stopped (motion detection takes over)');
+      if (saved) this.appendLog('manual recording stopped (motion detection takes over)');
+      else this.reportProblem(this.msg('srv_record_interrupted'));
     }
     // Android clamps motion_timeout to 10-120 s (SeekBarPreference min/max).
     const timeout = Math.min(120, Math.max(10, parseInt(this.motionTimeout) || 15));
@@ -1412,10 +1465,11 @@ struct Index {
     this.syncRecordingState();
     if (!this.motionRecording) return;
     const name = this.motionRecordPath.substring(this.motionRecordPath.lastIndexOf('/') + 1);
-    this.releaseRecording();
+    const saved = this.releaseRecording();
     this.motionRecording = false;
     this.motionRecordPath = '';
-    this.appendLog(`motion record stopped (MD/${name})`);
+    if (saved) this.appendLog(`motion record stopped (MD/${name})`);
+    else this.reportProblem(this.msg('srv_record_interrupted'));
   }
 
   // Leaving motion mode (server stop, page teardown, camera stop) closes the
@@ -1864,7 +1918,8 @@ RTSP: ${counts.rtsp}`,
           () => this.recordStarting ? $r('app.string.srv_cancel_record') :
             (this.recording ? $r('app.string.srv_manual_active') : $r('app.string.svc_ui_off')),
           () => this.recordStarting ? $r('app.string.srv_cancel_record') : this.recording ? $r('app.string.srv_record_stop') : $r('app.string.srv_record_start'),
-          () => this.recording, () => this.recording || (this.running && !this.motionEnabled), () => this.onToggleRecord())
+          () => this.recording, () => this.recordStarting || this.recording ||
+            (this.running && this.videoSourceReady() && !this.motionEnabled), () => this.onToggleRecord())
         this.tile($r('sys.symbol.person_filled_viewfinder'), $r('app.string.svc_ui_tile_motion'),
           () => this.motionRecording ? $r('app.string.srv_motion_recording') :
             (this.motionEnabled ? $r('app.string.srv_motion_active') : $r('app.string.svc_ui_off')),
@@ -1947,9 +2002,10 @@ RTSP: ${counts.rtsp}`,
           })
         this.action(() => this.rtmpState === 'idle' ? $r('app.string.srv_publish_start') :
           (this.rtmpState === 'publishing' ? $r('app.string.srv_publish_stop') : $r('app.string.srv_publish_cancel')),
-          () => this.running, () => {
+          () => this.rtmpState !== 'idle' || (this.running && this.videoSourceReady()), () => {
             if (this.rtmpState === 'idle') this.onStartRtmp(); else this.onStopRtmp();
           }, () => this.rtmpState === 'idle' ? 'emphasis' : 'danger')
+        if (this.running && !this.videoSourceReady()) { HmFootnote($r('app.string.srv_video_required')) }
         this.action(() => $r('app.string.srv_manage_targets'), () => true, () => this.openRtmpAddresses())
       }.attributeModifier(hmCard).padding(16).margin({ top: 8 })
     }.width('100%')

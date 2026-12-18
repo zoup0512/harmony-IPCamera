@@ -45,6 +45,17 @@ struct CameraStreamer {
   std::function<void()> duringResize;
   std::function<void(int,int)> format;
   bool IsRunning() const { return running; }
+  bool front = false;
+  bool IsFront() const { return front; }
+  std::string DeviceId() const { return front ? "selfie\"0" : "rear"; }
+  bool SetTorch(bool) { return true; }
+  bool SwitchFacing() {
+    if (next == ResizeResult::Stopped) running = false;
+    if (next != ResizeResult::Changed) return false;
+    front = !front;
+    format(width,height);
+    return true;
+  }
   int CaptureWidth() const { return running ? width : 0; }
   int CaptureHeight() const { return running ? height : 0; }
   auto AvailableResolutions() const { return sizes; }
@@ -124,6 +135,8 @@ struct ServerHolder {
   ipcam::RtspServer server;
   std::shared_ptr<ipcam::FlvStream> flv = std::make_shared<ipcam::FlvStream>();
   std::unique_ptr<ipcam::CameraStreamer> camera;
+  std::unique_ptr<ipcam::CameraStreamer> pattern;
+  std::atomic<bool> torchOn{false};
   std::unique_ptr<ipcam::Snapshot> snapshot = std::make_unique<ipcam::Snapshot>();
   std::unique_ptr<ipcam::WebStream> webStream = std::make_unique<ipcam::WebStream>();
   std::unique_ptr<ipcam::HttpCallbacks> http = std::make_unique<ipcam::HttpCallbacks>();
@@ -257,6 +270,16 @@ int main() {
   const decltype(cam.attempts) wanted{sizes[0],sizes[0],sizes[0],sizes[2],sizes[1]};
   assert(cam.attempts == wanted && h.server.ends == 5 && h.server.tries == 6);
 
+  cam.running = true;
+  cam.next = Resize::Changed;
+  assert(h.HandleCameraCommand("camswitch"));
+  event(4, "camera switched", true, 1280, 720);
+  cam.next = Resize::Rejected;
+  assert(!h.HandleCameraCommand("camswitch") && h.remoteSizeGeneration == 4);
+  cam.next = Resize::Stopped;
+  assert(!h.HandleCameraCommand("camswitch"));
+  event(5, "camera stopped", false, 0, 0);
+
   ipcam::DualCameraPlan plan;
   assert(h.ChangeDualLayout(1, &plan) == 3); // stopped
   cam.running = true;
@@ -302,9 +325,10 @@ class RemoteSizeControlTest(unittest.TestCase):
                                 definition(napi, 'bool MediaOutputInUse(') + '\n' +
                                 '\n'.join(definition(napi, marker) for marker in (
             'void ResetVideoFormat(', 'ipcam::HttpServer::SizeResult RemoteSizeList(',
-            'ipcam::HttpServer::SizeResult SelectRemoteSize(', 'int ChangeDualLayout(')))
+            'ipcam::HttpServer::SizeResult SelectRemoteSize(', 'int ChangeDualLayout(', 'bool HandleCameraCommand(')))
         # PostEvent also has a forward declaration before the holder definition.
         source = source.replace('// @FUNCTIONS@', '\n'.join((
+            definition(napi[napi.index('struct OnvifScanContext'):], 'std::string JsonEscapeStr('),
             definition(napi[napi.index('struct ServerHolder {'):], 'void PostEvent('),
             definition(napi, 'napi_value RtspSetMotion('), definition(napi, 'napi_value CameraRemoteSizeState('))))
         source = source.replace('// @WIRE_HTTP@', callback_setup(napi, 'holder->http->SetSizeCallbacks('))
@@ -316,9 +340,11 @@ class RemoteSizeControlTest(unittest.TestCase):
             cpp.write_text(source + CASES, encoding='utf-8')
             states = run([str(compile_native(cpp, directory))], directory, timeout=15).splitlines()
         self.assertEqual([json.loads(line) for line in states], [
-            dict(generation=g, running=r, width=w, height=h)
+            dict(generation=g, running=r, width=w, height=h, pattern=False, front=g == 4,
+                 deviceId='selfie"0' if g == 4 else ('rear' if r else ''))
             for g, r, w, h in [(0, False, 0, 0), (0, True, 640, 480), (1, True, 1280, 720),
-                               (2, True, 1280, 720), (3, False, 0, 0)]])
+                               (2, True, 1280, 720), (3, False, 0, 0),
+                               (4, True, 1280, 720), (5, False, 0, 0)]])
 
 
 if __name__ == '__main__':

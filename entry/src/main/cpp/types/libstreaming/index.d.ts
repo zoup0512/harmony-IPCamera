@@ -93,8 +93,8 @@ export const cameraFocusInfo: (server: object) => string;
 export const cameraSetFocusMode: (server: object, mode: number) => boolean;
 /** Coordinates are normalized to [0, 1] in camera space. */
 export const cameraFocusAt: (server: object, x: number, y: number) => boolean;
-/** JSON {generation,running,width,height}: generation starts at 0 and advances only on remote
- * reconfiguration (including rollback/failure). Dimensions are capture pixels, or 0x0 if stopped. */
+/** JSON {generation,running,pattern,front,deviceId,width,height}. Remote size/lens changes
+ * advance generation. Dimensions are capture pixels, or 0x0 if the camera is stopped. */
 export const cameraRemoteSizeState: (server: object) => string;
 export const cameraCaptureFps: (server: object) => string;
 export const cameraSetCaptureFps: (server: object, min: number, max: number) => boolean;
@@ -120,7 +120,8 @@ export const rtspIsRecording: (server: object) => boolean;
 export const recordingFileBusy: (filePath: string) => boolean;
 export interface CloudRecordingPin { current(): boolean; remove(): boolean; close(): void }
 export const pinCloudRecording: (filesDir: string, name: string, uploadFd: number) => CloudRecordingPin | undefined;
-export const rtspStopRecord: (server: object) => void;
+/** False if the writer failed or stopped without any playable video. */
+export const rtspStopRecord: (server: object) => boolean;
 /** Local, opt-in notification after a nonempty segment was finalized and closed successfully. */
 export const rtspSetArchiveCallback: (server: object, callback: (filePath: string) => void) => boolean;
 /** After StopRecord joins the writer, take any still-undelivered paths before clearing. A path

@@ -201,7 +201,7 @@ class Page {
       recordVideo: 0, motionTimeout: '15', segMinutes: '10', segFourGb: true, logs: [],
       manualRecordTimerId: -1 });
     this.recorder = { reserve: () => 1, start: (id,path,opts) => this.server.startRecord(path,opts),
-      stop: id => { if (id) this.server.stopRecord(); } };
+      stop: id => { if (id) this.server.stopRecord(); return !!id; } };
     this.server = {
       enabled: false, active: false, running: true, starts: 0, stops: 0, queries: 0,
       motionActive() { this.queries++; return this.running && this.enabled && this.active; },

@@ -57,6 +57,7 @@ static void Test() {
   const std::string old = "ipc_232304_2.mp4", manual = "ipc_2026-11-24.12.00.00.0001.mp4";
   const std::string motion = "IPS_2026-11-24.12.00.00.0001_2.mp4", key = "md/ips_" + motion.substr(4);
   Write(root / old, "old"); Write(root / manual, "manual"); Write(md / motion, "motion");
+  Write(root / "ipc_empty.mp4", "");
   Write(sibling / motion, "other");
   Write(root / "ipc_note.mp4.bak", "backup"); Write(root / "ipc_bad\nrow.mp4", "bad");
   Write(root / motion, "wrong location");
@@ -82,6 +83,24 @@ static void Test() {
     Read(archives, bad, "");
   Read(archives, old + std::string(1, '\0') + ".mp4", "");
   Read(archives, motion, "");
+  Read(archives, "ipc_empty.mp4", "");
+
+  // Both routes must reject a still-open segment, even after media bytes arrive.
+  for (const bool inMotionDir : {false, true}) {
+    const std::string name = inMotionDir ? "IPS_busy_2.mp4" : "ipc_busy.mp4";
+    const std::string lookup = inMotionDir ? "md/ips_busy_2.mp4" : name;
+    const auto path = (inMotionDir ? md : root) / name;
+    const int writer = ipcam::OpenRecordingExclusive(path.c_str());
+    Check(writer >= 0 && ::write(writer, "media", 5) == 5, "write active segment");
+    Check(Rows(archives) == allRows, "active segment listed");
+    Read(archives, lookup, "");
+    Check(::close(writer) == 0, "finalize segment");
+    auto finalized = allRows;
+    finalized.insert((inMotionDir ? "MD/" : "") + name + " 5");
+    Check(Rows(archives) == finalized, "closed segment invisible");
+    Read(archives, lookup, "media");
+    fs::remove(path);
+  }
 
   // Replace MD after listing; opening must re-check the actual directory entry.
   fs::rename(md, root / "saved-md");

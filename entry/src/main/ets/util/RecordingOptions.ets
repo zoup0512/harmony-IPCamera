@@ -17,7 +17,7 @@ export interface RecordingControls {
   startMic(): boolean;
   stopMic(): void;
   startRecord(path: string, options: RecordingSettings): boolean;
-  stopRecord(): void;
+  stopRecord(): boolean;
 }
 
 // Use one instance across manual/motion. Reserve BEFORE awaiting permission;
@@ -57,7 +57,7 @@ export class RecordingOwnership {
   stop(ticket: number): boolean {
     if (ticket === 0 || ticket !== this.ticket) return false;
     try {
-      if (this.recording) this.controls.stopRecord();
+      if (this.recording && !this.controls.stopRecord()) return false;
     } finally {
       try {
         if (this.ownedMic >= 0 && this.controls.micGeneration() === this.ownedMic &&

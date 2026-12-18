@@ -61,6 +61,7 @@ struct StatusEventData {
 };
 
 struct ServerHolder;
+std::string JsonEscapeStr(const std::string& in);
 void PostEvent(ServerHolder* holder, ipcam::RtspEvent event, int clients,
                const std::string& detail);
 ServerHolder* g_holder = nullptr;  // single-server app; used by XComponent callbacks
@@ -199,7 +200,7 @@ struct ServerHolder {
   std::atomic<bool> torchOn{false};
   napi_threadsafe_function tsfn = nullptr;
   std::mutex tsfnMu;
-  std::atomic<EncodedSize> encodedSize{EncodedSize{1280, 720}};
+  std::atomic<EncodedSize> encodedSize{EncodedSize{0, 0}};
   std::atomic<bool> videoIsH265{false};  // last camera mime, used as RTMP hint
   std::atomic<bool> webParamsInjected{false};
   bool httpWebStreamActive = false;
@@ -377,12 +378,20 @@ struct ServerHolder {
       current = std::move(camera);
       if (current && torchOn.exchange(false)) current->SetTorch(false);
     }
-    if (current) current->Stop();
+    if (current) {
+      current->Stop();
+      ResetVideoFormat(0, 0, videoIsH265.load());
+    }
   }
 
   bool CameraIsRunning() {
     std::lock_guard<std::mutex> lk(cameraMu);
     return camera && camera->IsRunning();
+  }
+
+  // Both mediaControlMu and cameraMu are held while admitting a new consumer.
+  bool HasVideoSource() const {
+    return (camera && camera->IsRunning()) || (pattern && pattern->IsRunning());
   }
 
   // Encoder rebuilds share mediaControlMu with resize, dual layout and camera start.
@@ -419,6 +428,11 @@ struct ServerHolder {
     if (!camera || !camera->IsRunning() || MediaOutputInUse()) return false;
     const bool ok = camera->SwitchFacing();
     if (!camera->IsRunning()) ResetVideoFormat(0, 0, videoIsH265.load());
+    if (ok || !camera->IsRunning()) {
+      ++remoteSizeGeneration;
+      PostEvent(this, ipcam::RtspEvent::kCameraSizeChanged, server.ClientCount(),
+                ok ? "camera switched" : "camera stopped");
+    }
     return ok;
   }
 
@@ -435,10 +449,12 @@ struct ServerHolder {
     if (active) active->Stop();
   }
 
-  bool StartRecording(const std::string& path, const ipcam::StreamRecorder::Options& options,
+  bool StartRecording(const std::string& path, ipcam::StreamRecorder::Options options,
                       const ipcam::RecordVideoEncoder::Options* transcode) {
     std::lock_guard<std::mutex> control(mediaControlMu);
     std::lock_guard<std::mutex> cameraLock(cameraMu);  // snapshot a single encoder epoch, including preview restarts
+    if (!HasVideoSource()) return false;
+    if (camera) options.sourceGopMs = camera->GopMs();
     auto vp = server.GetVideoParams();
     const auto size = encodedSize.load();
     const auto report = [this](const std::string& error) {
@@ -452,7 +468,8 @@ struct ServerHolder {
     StopRecorderOutput();
     auto rec = std::make_shared<ipcam::StreamRecorder>();
     rec->SetOptions(options);
-    if (!transcode && vp.ready) rec->SetVideoParams(vp.h265, vp.vps, vp.sps, vp.pps, size.width, size.height);
+    // Supply the geometry even when the first SPS/PPS are still in flight.
+    if (!transcode) rec->SetVideoParams(vp.h265, vp.vps, vp.sps, vp.pps, size.width, size.height);
     auto failed = std::make_shared<std::atomic<bool>>(false);
     auto lifecycle = std::make_shared<std::mutex>();  // serialize early codec failure with writer startup
     std::shared_ptr<ipcam::RecordVideoEncoder> encoder;
@@ -470,7 +487,8 @@ struct ServerHolder {
         report(error);
         rec->Stop();  // encoder worker, not recorder writer; control joins this worker first
       };
-      ipcam::RecordVideoEncoder::Source input{vp.h265, size.width, size.height, vp.vps, vp.sps, vp.pps};
+      ipcam::RecordVideoEncoder::Source input{vp.h265, size.width, size.height, vp.vps, vp.sps, vp.pps,
+                                             options.sourceGopMs};
       std::string error;
       if (!encoder->Configure(*transcode, input, std::move(sinks), error)) {
         failed->store(true);
@@ -487,9 +505,13 @@ struct ServerHolder {
               PostEvent(this, ipcam::RtspEvent::kServerError, server.ClientCount(), "local archive notification queue unavailable");
             }
           })) {
-        std::lock_guard<std::mutex> lk(outputsMu);
-        recordEncoder = std::move(encoder);
-        recorder = std::move(rec);
+        {
+          std::lock_guard<std::mutex> lk(outputsMu);
+          recordEncoder = std::move(encoder);
+          recorder = std::move(rec);
+        }
+        // Publish the writer before asking for the sync frame that opens the segment.
+        if (camera) camera->RequestKeyFrame();
         return true;
       }
       failed->store(true);
@@ -499,7 +521,7 @@ struct ServerHolder {
     return false;
   }
 
-  void StopRecorderOutput() {
+  bool StopRecorderOutput() {
     std::shared_ptr<ipcam::StreamRecorder> current;
     std::shared_ptr<ipcam::RecordVideoEncoder> encoder;
     {
@@ -510,11 +532,11 @@ struct ServerHolder {
     // Stop accepts no new input, drains its worker (including any fatal sink)
     // before touching the writer. No lock held, and no passthrough window.
     if (encoder) encoder->Stop();
-    if (current) {
-      current->Stop();
-      std::lock_guard<std::mutex> lk(outputsMu);
-      if (recorder == current) { recordEncoder.reset(); recorder.reset(); }
-    }
+    if (!current) return true;
+    const bool ok = current->Stop();
+    std::lock_guard<std::mutex> lk(outputsMu);
+    if (recorder == current) { recordEncoder.reset(); recorder.reset(); }
+    return ok;
   }
 };
 
@@ -917,6 +939,7 @@ napi_value RtspStartTestPattern(napi_env env, napi_callback_info info) {
   napi_get_value_double(env, argv[3], &fps);
   napi_get_value_double(env, argv[4], &bitrate);
 
+  std::lock_guard<std::mutex> control(holder->mediaControlMu);
   if (holder->pattern) {
     holder->pattern->Stop();
     holder->pattern.reset();
@@ -954,9 +977,13 @@ napi_value RtspStopTestPattern(napi_env env, napi_callback_info info) {
   napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
   if (argc < 1) return InvalidArgs(env);
   ServerHolder* holder = HolderFromArg(env, argv[0]);
-  if (holder != nullptr && holder->pattern) {
-    holder->pattern->Stop();
-    holder->pattern.reset();
+  if (holder != nullptr) {
+    std::lock_guard<std::mutex> control(holder->mediaControlMu);
+    if (holder->pattern) {
+      holder->pattern->Stop();
+      holder->pattern.reset();
+      holder->ResetVideoFormat(0, 0, false);
+    }
   }
   napi_value undef;
   napi_get_undefined(env, &undef);
@@ -1038,10 +1065,14 @@ napi_value CameraRemoteSizeState(napi_env env, napi_callback_info info) {
   if (!holder) return InvalidArgs(env);
   std::string state;
   {
+    std::lock_guard<std::mutex> control(holder->mediaControlMu);
     std::lock_guard<std::mutex> lk(holder->cameraMu);
     const bool running = holder->camera && holder->camera->IsRunning();
     state = "{\"generation\":" + std::to_string(holder->remoteSizeGeneration) +
         ",\"running\":" + (running ? "true" : "false") +
+        ",\"pattern\":" + (holder->pattern && holder->pattern->IsRunning() ? "true" : "false") +
+        ",\"front\":" + (running && holder->camera->IsFront() ? "true" : "false") +
+        ",\"deviceId\":\"" + (running ? JsonEscapeStr(holder->camera->DeviceId()) : "") + "\"" +
         ",\"width\":" + std::to_string(running ? holder->camera->CaptureWidth() : 0) +
         ",\"height\":" + std::to_string(running ? holder->camera->CaptureHeight() : 0) + "}";
   }
@@ -1417,6 +1448,13 @@ napi_value RtmpStart(napi_env env, napi_callback_info info) {
   if (url.find(char(0)) != std::string::npos) return InvalidArgs(env);
 
   std::lock_guard<std::mutex> control(holder->mediaControlMu);
+  {
+    std::lock_guard<std::mutex> cameraLock(holder->cameraMu);
+    if (!holder->HasVideoSource()) {
+      napi_throw_error(env, nullptr, "video source unavailable");
+      return nullptr;
+    }
+  }
   auto ctx = std::make_unique<RtmpStartContext>();
   ctx->holder = holder;
   ctx->publisher = std::make_shared<ipcam::RtmpPublisher>();
@@ -1633,13 +1671,9 @@ napi_value RtspStopRecord(napi_env env, napi_callback_info info) {
   napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
   if (argc < 1) return InvalidArgs(env);
   ServerHolder* holder = HolderFromArg(env, argv[0]);
-  if (holder) {
-    std::lock_guard<std::mutex> control(holder->mediaControlMu);
-    holder->StopRecorderOutput();
-  }
-  napi_value undef;
-  napi_get_undefined(env, &undef);
-  return undef;
+  if (!holder) return InvalidArgs(env);
+  std::lock_guard<std::mutex> control(holder->mediaControlMu);
+  return MediaBool(env, holder->StopRecorderOutput());
 }
 
 napi_value RtspTakeSnapshot(napi_env env, napi_callback_info info) {
@@ -1747,7 +1781,10 @@ napi_value RtspStartHttp(napi_env env, napi_callback_info info) {
     s += "\nmotion=" + std::string(weakHolder->webStream->MotionActive() ? "active" : "idle");
     s += "\ntorch=" + std::string(weakHolder->torchOn.load() ? "on" : "off");
     s += "\nosd=" + std::string(ipcam::OsdEnabled() ? "on" : "off");
-    s += "\nencoder=rear";
+    {
+      std::lock_guard<std::mutex> lk(weakHolder->cameraMu);
+      s += weakHolder->camera && weakHolder->camera->IsFront() ? "\nencoder=front" : "\nencoder=rear";
+    }
     return s;
   });
   holder->http->SetSizeCallbacks(

@@ -15,7 +15,7 @@ function setupMic(running = false) {
   const controls = { generation: 1, micGeneration: () => controls.generation, micRunning: () => running,
     startMic() {log.push('mic+'); running = true; controls.generation++; return true;},
     stopMic() {log.push('mic-'); running = false; controls.generation++;},
-    startRecord(p, o) {log.push(['rec+', o]); return true;}, stopRecord() {log.push('rec-');} };
+    startRecord(p, o) {log.push(['rec+', o]); return true;}, stopRecord() {log.push('rec-'); return true;} };
   return { controls, log, owner: new Ownership(controls) };
 }
 test('release only mic owned by successful ticket; never let stale Stop affect replacement', () => {
@@ -27,6 +27,15 @@ test('release only mic owned by successful ticket; never let stale Stop affect r
   const next = owner.reserve(); assert(!owner.stop(t)); assert(owner.start(next, 'b', options));
   controls.generation++; // user takes over the same running microphone
   assert(owner.stop(next)); assert.deepEqual(log, ['mic+', ['rec+',options], 'rec-']);
+});
+test('a failed close is reported and releases the ticket and owned microphone', () => {
+  const {controls, log, owner} = setupMic();
+  const ticket = owner.reserve();
+  assert(owner.start(ticket, 'a', options));
+  controls.stopRecord = () => false;
+  assert.equal(owner.stop(ticket), false);
+  assert.equal(log.at(-1), 'mic-');
+  assert.ok(owner.reserve());
 });
 test('optional video overrides go to the host unchanged, not to the shared camera', () => {
   const {log, owner} = setupMic(true);

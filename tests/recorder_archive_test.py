@@ -153,8 +153,19 @@ RECORDER_CPP = r'''
 #undef private
 #include <io.h>
 #include "multimedia/player_framework/stub.h"
+// The CRT cannot unlink an open file. Apply the POSIX removal on its next close.
+static std::string pendingRemoval;
+static int UnlinkRecorderFile(const char* path) {
+  CHECK(pendingRemoval.empty());
+  pendingRemoval = path;
+  return 0;
+}
 static int CloseRecorderFd(int fd) {
   const auto result = _close(fd);
+  if (!pendingRemoval.empty()) {
+    CHECK(_unlink(pendingRemoval.c_str()) == 0);
+    pendingRemoval.clear();
+  }
   return sdk_mock::fail == "close" ? -1 : result;
 }
 static int StatRecorderFd(int fd, struct stat* st) {
@@ -164,14 +175,17 @@ static int StatRecorderFd(int fd, struct stat* st) {
 }
 static int StatNamedFile(const char* path, struct stat* st) {
   const auto result = stat(path, st);
-  if (result == 0) { st->st_dev = 1; st->st_ino = sdk_mock::fail == "replaced" ? 8 : 7; }
+  const bool replaced = sdk_mock::fail == "replaced" || sdk_mock::fail == "replaced_no_key";
+  if (result == 0) { st->st_dev = 1; st->st_ino = replaced ? 8 : 7; }
   return result;
 }
 #define close CloseRecorderFd
+#define unlink UnlinkRecorderFile
 #define lstat StatNamedFile
 #define fstat StatRecorderFd
 #include "recorder.cpp"
 #undef close
+#undef unlink
 #undef fstat
 using R = ipcam::StreamRecorder;
 using Bytes = std::vector<uint8_t>;
@@ -257,8 +271,12 @@ void Startup(int keyType, bool cancel = false) {
     video(p, 2040000);  // HEVC TRAIL_R (type 1) must be accepted after leading pictures.
     r.FeedAudio(kAudio.data(), kAudio.size(), 2050000);
   }
-  r.Stop();  // Joins/drains the writer; no sleeps or concurrent state inspection.
-  if (!errors.empty()) throw std::runtime_error(errors.front());
+  CHECK(r.Stop() == !cancel);  // Joins/drains the writer before inspection.
+  CHECK(errors.size() == (cancel ? 1 : 0));
+  if (cancel) {
+    CHECK(errors.front().find("keyframe") != std::string::npos);
+    CHECK(_access("startup.mp4", 0) != 0);
+  }
   CHECK(!r.IsRecording() && !r.writerThread_.joinable() && r.outputFd_ == -1);
   CHECK(sdk_mock::muxers.size() == 1);
   CheckTracks(1, h265);
@@ -268,6 +286,33 @@ void Startup(int keyType, bool cancel = false) {
     CheckSample(1, 1, false, 40000, false, Mp4Sample(p));
     CheckSample(2, 1, true, 50000, false, kAudioPayload);
   }
+  CheckCleanup();
+}
+void StartupTimeout() {
+  using namespace std::chrono_literals;
+  std::atomic<int> timeouts{0};
+  const auto report = [&](const std::string& error) {
+    if (error.find("timed out") != std::string::npos) ++timeouts;
+  };
+  R silent, audioOnly, longGop;
+  const auto vp = Params(false);
+  audioOnly.SetVideoParams(false, {}, vp.sps, vp.pps, vp.width, vp.height);
+  longGop.SetOptions({false, 0, false, 30000});
+  longGop.SetVideoParams(false, {}, vp.sps, vp.pps, vp.width, vp.height);
+  CHECK(silent.Start("silent.mp4", 0, report));
+  CHECK(audioOnly.Start("audio.mp4", 0, report));
+  CHECK(longGop.Start("long.mp4", 0, report));
+  audioOnly.FeedAudio(kAudio.data(), kAudio.size(), 0);
+  const auto deadline = std::chrono::steady_clock::now() + 22s;
+  while (timeouts.load() < 2 && std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::sleep_for(20ms);
+  }
+  CHECK(timeouts.load() == 2);
+  CHECK(!silent.Stop() && !audioOnly.Stop() && longGop.IsRecording());
+  CHECK(_access("silent.mp4", 0) != 0 && _access("audio.mp4", 0) != 0);
+  const auto key = AnnexB({0x65, 0x88, 0x84});
+  longGop.FeedVideo(key.data(), key.size(), 16000000);
+  CHECK(longGop.Stop() && sdk_mock::samples.size() == 1);
   CheckCleanup();
 }
 void Rotation(bool sizeLimit, bool h265 = false) {
@@ -363,7 +408,7 @@ void FailedRotation(bool collision) {
   } else sdk_mock::fail = "stop";
   r.segmentStart_ -= std::chrono::hours(1);
   CHECK(!r.WriteItem(key, false));
-  r.Stop();
+  CHECK(!r.Stop());
   CHECK(sdk_mock::muxers.size() == 1);
   struct stat st{};
   if (collision) {
@@ -403,13 +448,20 @@ void Completion(const std::string& mode) {
   r.SetArchiveSink({});
   r.FeedAudio(kAudio.data(), kAudio.size(), 0);
   const Bytes key = AnnexB({0x65, 0x88, 0x84}), p = AnnexB({0x41, 0x88, 0x84});
-  if (mode != "no_key") r.FeedVideo(key.data(), key.size(), 1);
-  r.FeedVideo(p.data(), p.size(), 2);
-  r.Stop(); r.Stop();
+  if (mode != "no_input") {
+    if (mode != "no_key" && mode != "replaced_no_key") r.FeedVideo(key.data(), key.size(), 1);
+    r.FeedVideo(p.data(), p.size(), 2);
+  }
   const bool ok = mode == "ok" || mode == "archive";
-  CHECK(errors.size() == (ok || mode == "no_key" ? 0 : 1));
+  CHECK(r.Stop() == ok);
+  CHECK(r.Stop() == ok);
+  CHECK(errors.size() == (ok ? 0 : 1));
   CHECK(closed.size() == (mode == "ok" ? 1 : 0));
   CHECK(archived.size() == (mode == "archive" ? 1 : 0));
+  if (mode == "no_input" || mode == "no_key" || mode == "create" || mode == "empty") {
+    CHECK(_access(path.c_str(), 0) != 0);
+  }
+  if (mode == "replaced_no_key") CHECK(_access(path.c_str(), 0) == 0);
   if (mode == "archive") CHECK(archived[0] == path);
   if (ok) {
     CHECK(sdk_mock::muxers.size() == 1 && sdk_mock::muxers.front().tracks.size() == 1);
@@ -434,6 +486,7 @@ int main(int argc, char** argv) {
     else if (name == "startup_h265_cra21") Startup(21);
     else if (name == "startup_h265_bla16") Startup(16);
     else if (name == "cancel_before_idr") Startup(5, true);
+    else if (name == "startup_timeout") StartupTimeout();
     else if (name == "timed_rotation") Rotation(false);
     else if (name == "size_rotation") Rotation(true);
     else if (name == "cra_timed_rotation") Rotation(false, true);
@@ -713,13 +766,14 @@ inline int clock_gettime(int, timespec* out) {
         case = self.work / name
         case.mkdir()
         result = subprocess.run([str(self.work / (harness + ".exe")), name], cwd=case,
-                                capture_output=True, text=True, errors="replace", timeout=20)
+                                capture_output=True, text=True, errors="replace", timeout=30)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("PASS " + name, result.stdout)
         self.assertIn("SDK mocked", result.stdout)
 
     def test_completed_only_after_successful_close(self):
-        for mode in ('ok', 'archive', 'invalid_path', 'no_key', 'create', 'write', 'stop', 'destroy', 'stat', 'replaced', 'empty', 'close'):
+        for mode in ('ok', 'archive', 'invalid_path', 'no_input', 'no_key', 'replaced_no_key',
+                     'create', 'write', 'stop', 'destroy', 'stat', 'replaced', 'empty', 'close'):
             with self.subTest(mode=mode):
                 self.run_case('recorder', 'completion_' + mode)
 
@@ -743,6 +797,10 @@ inline int clock_gettime(int, timespec* out) {
     def test_recorder_cancel_before_idr(self):
         """SDK mocked: Stop before any IDR writes no predictive or audio sample."""
         self.run_case("recorder", "cancel_before_idr")
+
+    def test_recorder_startup_timeout(self):
+        """No input and AAC alone time out; a long source GOP gets its full interval."""
+        self.run_case("recorder", "startup_timeout")
 
     def test_recorder_h265_idr19(self):
         """SDK mocked: H.265 IDR type 19 starts video at sync PTS 0."""
@@ -839,36 +897,45 @@ struct RecordVideoEncoder::Impl {};
 RecordVideoEncoder::RecordVideoEncoder()=default;
 RecordVideoEncoder::~RecordVideoEncoder()=default;
 bool RecordVideoEncoder::Configure(const Options&,const Source& p,Sinks s,std::string& e) {
-  assert(p.width==640 && p.height==480 && p.sps==Bytes{7});
+  assert(p.width==640 && p.height==480 && p.sps==Bytes{7} && p.gopMs==30000);
   steps+='C'; sinks=std::move(s); if(!codecOK) e="unsupported";
   if(failEarly) {std::thread t([]{sinks.fatal("early");});t.join();} return codecOK;
 }
 void RecordVideoEncoder::Stop(){steps+='E';sinks={};}
 struct StreamRecorder {
-  struct Options{bool includeAudio=true;}; struct CompletedFile{std::string path;};
+  struct Options{bool includeAudio=true;int sourceGopMs=2000;}; struct CompletedFile{std::string path;};
   int params=0,video=0; std::function<void(const CompletedFile&)> closed;
   void SetOptions(const Options&){}
   void SetVideoParams(bool,const Bytes&,const Bytes& s,const Bytes&,int,int){params=s.at(0);}
   bool Start(const std::string&,int,std::function<void(const std::string&)>,decltype(closed) cb){
     steps+='W'; if(writerOK)closed=cb; return writerOK;
   }
-  void Stop(){steps+='S';if(closed)closed({"local"});closed={};}
+  bool Stop(){steps+='S';if(closed)closed({"local"});closed={};return writerOK;}
   void FeedVideo(const uint8_t*,size_t,int64_t){++video;} void FeedAudio(const uint8_t*,size_t,int64_t){}
 };
 }
 struct Holder;
 void PostEvent(Holder*,ipcam::RtspEvent,int,const std::string&){}
 struct Holder {
-  std::mutex mediaControlMu,cameraMu,outputsMu; struct Camera{int Orientation(){return 90;}}* camera=nullptr;
+  std::mutex mediaControlMu,cameraMu,outputsMu;
+  struct Camera {
+    bool IsRunning() const {return true;}
+    int Orientation() const {return 90;}
+    int GopMs() const {return 30000;}
+    int requests=0;
+    bool RequestKeyFrame(){++requests;return true;}
+  } active, *camera=nullptr, *pattern=nullptr;
   struct Server{struct VP{bool ready=true,h265=false;Bytes vps,sps{7},pps{8};} vp;
     VP GetVideoParams(){return vp;} int ClientCount(){return 0;}} server;
   struct Size{int width,height;};std::atomic<Size> encodedSize{Size{640,480}};
   struct Archive{int calls=0;bool Post(const std::string& p){assert(p=="local");++calls;return true;}} archives;
   std::shared_ptr<ipcam::StreamRecorder> recorder;std::shared_ptr<ipcam::RecordVideoEncoder> recordEncoder;
-''' + definition(code, 'bool StartRecording(') + '\n' + definition(code, 'void StopRecorderOutput(') + r'''
+''' + definition(code, 'bool HasVideoSource(') + '\n' + definition(code, 'bool StartRecording(') + '\n' + definition(code, 'bool StopRecorderOutput(') + r'''
 };
 int main(){
   using namespace ipcam; Holder h;RecordVideoEncoder::Options o{true,4000000,2000};
+  assert(!h.StartRecording("p",{},nullptr) && steps.empty());
+  h.camera=&h.active;
   h.server.vp.ready=false;assert(!h.StartRecording("p",{},&o) && steps.empty());
   h.server.vp.ready=true;codecOK=false;assert(!h.StartRecording("p",{},&o) && steps=="CE" && !h.recorder);
   steps.clear();codecOK=true;writerOK=false;assert(!h.StartRecording("p",{},&o) && steps=="CWES" && !h.recordEncoder);
@@ -879,7 +946,12 @@ int main(){
   steps.clear();assert(h.StartRecording("p",{},&o) && sinks.audio);std::thread t([]{sinks.fatal("broken");});t.join();
   h.StopRecorderOutput();assert(steps=="CWSES" && h.archives.calls==1);
   steps.clear();assert(h.StartRecording("p",{},nullptr) && !h.recordEncoder && h.recorder->params==7);
-  h.StopRecorderOutput();assert(steps=="WS" && h.archives.calls==2);
+  assert(h.StopRecorderOutput());assert(steps=="WS" && h.archives.calls==2);
+  assert(h.active.requests==3);
+  h.camera=nullptr;h.pattern=&h.active;
+  assert(h.StartRecording("p",{},nullptr) && h.active.requests==3);
+  writerOK=false;
+  assert(!h.StopRecorderOutput() && !h.recorder);
 }
 '''
         with tempfile.TemporaryDirectory() as tmp:
