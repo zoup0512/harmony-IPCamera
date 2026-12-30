@@ -6,6 +6,7 @@ import { BusinessError, batteryInfo, pasteboard } from '@kit.BasicServicesKit';
 import { geoLocationManager } from '@kit.LocationKit';
 import { notificationManager } from '@kit.NotificationKit';
 import { preferences } from '@kit.ArkData';
+import { util } from '@kit.ArkTS';
 import { image } from '@kit.ImageKit';
 import { fileIo, picker } from '@kit.CoreFileKit';
 import { router, window } from '@kit.ArkUI';
@@ -272,6 +273,7 @@ struct Index {
   private keepAliveOn: boolean = false;
   private server: RtspServer = new RtspServer();
   private watermarkGeneration: number = 0;
+  private pickingWatermark: boolean = false;
   private gpsTimerId: number = -1;
   private batteryTimerId: number = -1;
   private publishIntent: number = 0;
@@ -1706,21 +1708,36 @@ struct Index {
   }
 
   async onPickWatermark(): Promise<void> {
+    if (this.pickingWatermark) return;
+    this.pickingWatermark = true;
+    const generation: number = this.watermarkGeneration;
+    let temp: string = '';
     try {
       const picker0 = new picker.PhotoViewPicker();
       const result = await picker0.select({
         MIMEType: picker.PhotoViewMIMETypes.IMAGE_TYPE,
         maxSelectNumber: 1
       });
-      if (result.photoUris.length < 1) return;
+      if (!this.pageActive || generation !== this.watermarkGeneration || result.photoUris.length < 1) return;
       const ctx = getContext(this) as common.UIAbilityContext;
-      const dest = `${ctx.filesDir}/osd_watermark_src`;
-      const srcFile = fileIo.openSync(result.photoUris[0], fileIo.OpenMode.READ_ONLY);
-      try { fileIo.copyFileSync(srcFile.fd, dest); } finally { fileIo.closeSync(srcFile); }
+      const dest: string = `${ctx.filesDir}/osd_watermark_src`;
+      const srcFile: fileIo.File = await fileIo.open(result.photoUris[0], fileIo.OpenMode.READ_ONLY);
+      try {
+        if (!this.pageActive || generation !== this.watermarkGeneration) return;
+        temp = `${dest}.${util.generateRandomUUID()}.tmp`;
+        await fileIo.copyFile(srcFile.fd, temp);
+      } finally { await fileIo.close(srcFile); }
+      if (!this.pageActive || generation !== this.watermarkGeneration) return;
+      // Publish the complete file without yielding between the page check and replacement.
+      fileIo.renameSync(temp, dest);
+      temp = '';
       this.saveSetting('watermark_src', dest);
-      if (await this.decodeWatermark(dest)) this.appendLog('watermark loaded');
+      if (await this.decodeWatermark(dest) && this.pageActive) this.appendLog('watermark loaded');
     } catch (err) {
-      this.appendLog('watermark pick failed');
+      if (this.pageActive) this.appendLog('watermark pick failed');
+    } finally {
+      if (temp) { try { await fileIo.unlink(temp); } catch (_) {} }
+      this.pickingWatermark = false;
     }
   }
 
