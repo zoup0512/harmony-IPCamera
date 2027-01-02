@@ -68,6 +68,8 @@ class HttpServer {
   bool Start(int port, const std::string& user, const std::string& password,
              const std::string& archiveDir, bool allowLegacyVideoPassword = false);
   void Stop();
+  // Invalidate current live video requests, preserving audio and file transfers.
+  void DisconnectVideoClients();
   bool IsRunning() const { return running_.load(); }
   unsigned MjpegViewerCount() const { return mjpegViewers_.load(); }
   int BoundV4Port() const { return IsRunning() ? boundV4Port_.load() : 0; }
@@ -75,7 +77,7 @@ class HttpServer {
   void SetJpegSource(JpegSource source);
   // /getsnapshot only. From each invocation wait a bounded time for a newer
   // encoded input. Empty on failure/cancellation; never return the old cache.
-  // running is borrowed only for the call; Stop clears it before joining workers.
+  // The borrowed flag is cleared on Stop or video source replacement.
   using FreshJpegSource = std::function<std::vector<uint8_t>(const std::atomic<bool>& running)>;
   void SetFreshJpegSource(FreshJpegSource source);
   void SetInfoSource(InfoSource source);
@@ -96,10 +98,10 @@ class HttpServer {
   void AcceptLoop();
   void ReapFinishedWorkers();
   void WorkerMain(Worker* worker);
-  void HandleConnection(int fd);
+  void HandleConnection(int fd, Worker* worker = nullptr);
   bool HandleRequest(int fd, const std::string& method, const std::string& path,
-                     const std::vector<uint8_t>& body);
-  void HandleFlv(int fd, const std::string& method);
+                     const std::vector<uint8_t>& body, const std::atomic<bool>& videoActive);
+  void HandleFlv(int fd, const std::string& method, const std::atomic<bool>& videoActive);
   void HandleSize(int fd, const std::string& method, const std::string& path, bool json);
   void HandleRecordings(int fd, const std::string& method, const std::string& subpath,
                         const std::vector<std::string>* ranges);
@@ -129,6 +131,7 @@ class HttpServer {
   bool lifecycleBusy_ = false;
 
   std::mutex workersMu_;
+  std::atomic<uint64_t> videoGeneration_{0};
   std::condition_variable workersCv_;
   std::vector<std::unique_ptr<Worker>> workers_;
 

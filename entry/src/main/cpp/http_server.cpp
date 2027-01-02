@@ -59,10 +59,11 @@ const char* kDashboardHtml =
     "<a href='/live.flv'>HTTP-FLV stream</a> (H.264, optional AAC; copy link into VLC's Open Network Stream)"
     "</p><p><a href='/snapshot.jpg'>snapshot.jpg</a> | "
     "<a href='/serverinfo'>serverinfo</a> | "
-    "<a href='/size'>size</a> | "
     "<a href='/recordings'>Recordings (play / download)</a> | "
-    "<a href='/getarchives'>archives</a></p>"
-    "<p><a href='/light'>/light (torch)</a> | "
+    "<a href='/getarchives'>archives</a></p>";
+
+const char* kBuiltinCameraControls =
+    "<p><a href='/size'>size</a> | <a href='/light'>/light (torch)</a> | "
     "<a href='/camswitch'>/camswitch</a></p>"
     R"HTML(<fieldset id="sizes"><legend>Video resolution</legend>
 <button type="button" id="refresh">Refresh sizes</button> <span id="choices"></span>
@@ -99,7 +100,7 @@ async function showSizes(selectIndex) {
 }
 document.getElementById('refresh').addEventListener('click', () => showSizes());
 showSizes();
-</script></body></html>)HTML";
+</script>)HTML";
 
 const char* kMjpegBoundary = "ipcameraframe";
 
@@ -658,6 +659,9 @@ struct HttpServer::Worker {
   std::shared_ptr<std::atomic<bool>> finished =
       std::make_shared<std::atomic<bool>>(false);
   std::atomic<int> fd{-1};
+  uint64_t generation = 0;
+  bool videoRequest = false;  // workersMu_
+  std::atomic<bool> videoActive{true};
 };
 
 HttpServer::HttpServer() = default;
@@ -776,6 +780,17 @@ void HttpServer::Stop() {
   EndLifecycleOperation();
 }
 
+void HttpServer::DisconnectVideoClients() {
+  std::lock_guard<std::mutex> lock(workersMu_);
+  ++videoGeneration_;
+  for (const auto& worker : workers_) {
+    if (!worker->videoRequest) continue;
+    worker->videoActive = false;
+    int client = worker->fd.load();
+    if (client >= 0) ::shutdown(client, SHUT_RDWR);
+  }
+}
+
 void HttpServer::StopInternal() {
   running_.store(false);
 
@@ -793,6 +808,7 @@ void HttpServer::StopInternal() {
   {
     std::unique_lock<std::mutex> lock(workersMu_);
     for (const auto& worker : workers_) {
+      worker->videoActive = false;
       int client = worker->fd.load();
       if (client >= 0) ::shutdown(client, SHUT_RDWR);
     }
@@ -841,6 +857,7 @@ void HttpServer::AcceptLoop() {
     }
     if (result == 0) continue;
     if (!running_.load()) break;
+    const auto generation = videoGeneration_.load();
     int client = -1;
     for (auto& listener : listeners) {
       if (listener.revents & POLLIN) {
@@ -856,42 +873,21 @@ void HttpServer::AcceptLoop() {
     int one = 1;
     ::setsockopt(client, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
 
-    {
-      std::lock_guard<std::mutex> lock(workersMu_);
-      if (workers_.size() >= kMaxWorkers) {
-        ::shutdown(client, SHUT_RDWR);
-        ::close(client);
-        continue;
-      }
+    // Register before dispatch so a source change sees every video handler.
+    std::lock_guard<std::mutex> lock(workersMu_);
+    if (!running_ || workers_.size() >= kMaxWorkers) {
+      ::close(client);
+      continue;
     }
-
-    auto worker = std::make_unique<Worker>();
-    Worker* raw = worker.get();
+    workers_.push_back(std::make_unique<Worker>());
+    Worker* raw = workers_.back().get();
+    raw->generation = generation;
     raw->fd.store(client);
     try {
       raw->thread = std::thread(&HttpServer::WorkerMain, this, raw);
     } catch (...) {
-      ::shutdown(client, SHUT_RDWR);
       ::close(client);
-      raw->fd.store(-1);
-      continue;
-    }
-
-    bool keepWorker = false;
-    {
-      std::lock_guard<std::mutex> lock(workersMu_);
-      if (running_.load()) {
-        workers_.push_back(std::move(worker));
-        keepWorker = true;
-      }
-    }
-    if (!keepWorker) {
-      std::unique_lock<std::mutex> lock(workersMu_);
-      int active = worker->fd.load();
-      if (active >= 0) ::shutdown(active, SHUT_RDWR);
-      workersCv_.wait(lock, [&worker]() { return worker->finished->load(); });
-      lock.unlock();
-      if (worker->thread.joinable()) worker->thread.join();
+      workers_.pop_back();
     }
   }
   boundV4Port_ = 0;
@@ -901,14 +897,15 @@ void HttpServer::AcceptLoop() {
 void HttpServer::WorkerMain(Worker* worker) {
   try {
     int fd = worker->fd.load();
-    HandleConnection(fd);
+    HandleConnection(fd, worker);
   } catch (...) {
     OH_LOG_Print(LOG_APP, LOG_ERROR, LOG_DOMAIN, LOG_TAG, "connection worker failed");
   }
-  int owned = worker->fd.exchange(-1);
-  if (owned >= 0) ::close(owned);
   {
+    // Disconnect and Stop must never shutdown a recycled descriptor.
     std::lock_guard<std::mutex> lock(workersMu_);
+    int owned = worker->fd.exchange(-1);
+    if (owned >= 0) ::close(owned);
     worker->finished->store(true);
   }
   workersCv_.notify_all();
@@ -1142,7 +1139,7 @@ void HttpServer::HandleSize(int fd, const std::string& method, const std::string
   reply(200, json ? "application/json" : "text/plain", text);
 }
 
-void HttpServer::HandleFlv(int fd, const std::string& method) {
+void HttpServer::HandleFlv(int fd, const std::string& method, const std::atomic<bool>& videoActive) {
   if (method != "GET") {
     Respond(fd, 405, "text/plain", {}, "Allow: GET\r\n");
     return;
@@ -1168,7 +1165,7 @@ void HttpServer::HandleFlv(int fd, const std::string& method) {
   // Never commit a successful HTTP response until a decodable IDR is ready.
   bool started = false, hasAudio = false;
   auto idleDeadline = Clock::now() + std::chrono::seconds(10);
-  while (running_.load()) {
+  while (videoActive.load()) {
     FlvStream::Tag tag{};
     auto result = stream->Read(reader, tag, hasAudio);
     if (result != FlvStream::ReadResult::TagReady) {
@@ -1193,7 +1190,7 @@ void HttpServer::HandleFlv(int fd, const std::string& method) {
 }
 
 bool HttpServer::HandleRequest(int fd, const std::string& method, const std::string& path,
-                               const std::vector<uint8_t>& body) {
+                               const std::vector<uint8_t>& body, const std::atomic<bool>& videoActive) {
   JpegSource jpegSource;
   InfoSource infoSource;
   CommandSink commandSink;
@@ -1214,7 +1211,10 @@ bool HttpServer::HandleRequest(int fd, const std::string& method, const std::str
 
   if (path == "/" || path == "/index" || path == "/main.html") {
     std::string html(kDashboardHtml);
-    Respond(fd, 200, "text/html", std::vector<uint8_t>(html.begin(), html.end()));
+    const bool usb = infoSource && ("\n" + infoSource() + "\n").find("\nencoder=usb\n") != std::string::npos;
+    html += usb ? "<p>USB camera</p>" : kBuiltinCameraControls;
+    html += "</body></html>";
+    Respond(fd, 200, "text/html", std::vector<uint8_t>(html.begin(), html.end()), "Cache-Control: no-store\r\n");
     return true;
   }
   if (path == "/getsnapshot") {
@@ -1229,12 +1229,12 @@ bool HttpServer::HandleRequest(int fd, const std::string& method, const std::str
     }
     std::vector<uint8_t> jpg;
     try {
-      if (capture && running_) jpg = capture(running_);
+      if (capture && videoActive) jpg = capture(videoActive);
     } catch (...) {
       // Source failure is unavailability, never a reason to save the cache.
     }
     // The in-process encoder supplies complete files, not arbitrary uploads.
-    if (!running_ || jpg.size() <= 4 || jpg[0] != 0xff || jpg[1] != 0xd8 ||
+    if (!videoActive || jpg.size() <= 4 || jpg[0] != 0xff || jpg[1] != 0xd8 ||
         jpg[jpg.size() - 2] != 0xff || jpg.back() != 0xd9) {
       Respond(fd, 503, "text/plain", {}, "Cache-Control: no-store\r\n");
       return true;
@@ -1268,7 +1268,7 @@ bool HttpServer::HandleRequest(int fd, const std::string& method, const std::str
         std::string(kMjpegBoundary) + "\r\nConnection: close\r\n\r\n";
     if (!SendAll(fd, head)) return false;
     auto lastSend = Clock::now();
-    while (running_.load()) {
+    while (videoActive.load()) {
       auto now = Clock::now();
       auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - lastSend);
       if (elapsed < std::chrono::milliseconds(100)) {
@@ -1299,7 +1299,7 @@ bool HttpServer::HandleRequest(int fd, const std::string& method, const std::str
     return false;
   }
   if (path == "/live.flv") {
-    HandleFlv(fd, method);
+    HandleFlv(fd, method, videoActive);
     return true;
   }
   if (path == "/audio.opus") {
@@ -1367,7 +1367,7 @@ bool HttpServer::HandleRequest(int fd, const std::string& method, const std::str
   return true;
 }
 
-void HttpServer::HandleConnection(int fd) {
+void HttpServer::HandleConnection(int fd, Worker* worker) {
   std::string header;
   auto headerDeadline = Clock::now() + kHeaderDeadline;
   bool headerTooLarge = false;
@@ -1431,6 +1431,13 @@ void HttpServer::HandleConnection(int fd) {
 
   auto contentLengthHeader = request.headers.find("Content-Length");
   if (!isVoice) {
+    if (worker && (route == "/video" || route == "/live.flv" ||
+                   route == "/snapshot.jpg" || route == "/getsnapshot")) {
+      std::lock_guard<std::mutex> lock(workersMu_);
+      // The header may have been in flight when the previous camera stopped.
+      if (!running_ || worker->generation != videoGeneration_) return;
+      worker->videoRequest = true;
+    }
     if (contentLengthHeader != request.headers.end()) {
       size_t ignored = 0;
       if (!ParseContentLength(request.headers, &ignored) || ignored != 0) {
@@ -1448,7 +1455,7 @@ void HttpServer::HandleConnection(int fd) {
       HandleRecordings(fd, request.method, request.path.substr(sizeof("/recordings") - 1),
                        useRange ? &range->second : nullptr);
     } else {
-      HandleRequest(fd, request.method, route, {});
+      HandleRequest(fd, request.method, route, {}, worker ? worker->videoActive : running_);
     }
     return;
   }
@@ -1488,7 +1495,7 @@ void HttpServer::HandleConnection(int fd) {
     if (Clock::now() >= bodyDeadline) Respond(fd, 408, "text/plain", {});
     return;
   }
-  HandleRequest(fd, request.method, route, body);
+  HandleRequest(fd, request.method, route, body, running_);
 }
 
 }  // namespace ipcam

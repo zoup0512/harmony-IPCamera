@@ -55,6 +55,13 @@ int main(int argc, char** argv) {
   auto flv = std::make_shared<FlvStream>();
   HttpServer server;
   server.SetFlvStream(flv);
+  std::atomic<bool> capturing{false};
+  server.SetFreshJpegSource([&](const std::atomic<bool>& active) {
+    capturing = true;
+    while (active) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    capturing = false;
+    return std::vector<uint8_t>{};
+  });
   server.user_ = "user"; server.password_ = "pass";
   server.listenFd_ = std::atoi(argv[1]);
   server.running_ = true;
@@ -65,8 +72,13 @@ int main(int argc, char** argv) {
     std::istringstream in(line); std::string cmd;
     in >> cmd;
     if (cmd == "count") { std::cout << flv->ViewerCount() << std::endl; continue; }
+    if (cmd == "capturing") { std::cout << capturing.load() << std::endl; continue; }
     if (cmd == "begin") { std::cout << flv->TryBeginVideoChange() << std::endl; continue; }
     if (cmd == "stop") server.Stop();
+    else if (cmd == "disconnect") {
+      server.DisconnectVideoClients();
+      server.SetInfoSource([] { return "encoder=usb"; });
+    }
     else if (cmd == "end") flv->EndVideoChange();
     else if (cmd == "hevc" || cmd == "avc") flv->ResetVideoFormat(cmd == "hevc");
     else if (cmd == "large") {

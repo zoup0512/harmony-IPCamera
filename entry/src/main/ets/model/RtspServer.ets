@@ -1,6 +1,8 @@
 import { createRtspServer, rtspStart, rtspStop, rtspIsRunning, rtspClientCount, serviceBoundV4Port,
   rtspSendH264, rtspSendAdts, rtspSetStatusCallback, rtspClearStatusCallback,
   serviceViewerCounts, ViewerCounts, cameraToggleTorch,
+  usbCameraResolutions, startCameraProbe, startUvcProbe, cameraProbeStatus, stopCameraProbe,
+  usbLiveSizes, startUsbLive, publishUsbLive, usbLiveStatus,
   cameraSetDualLayout, cameraDualLayout, cameraDevices, encoderOptions, cameraFocusInfo, cameraSetFocusMode, cameraFocusAt,
   cameraResolutions, cameraRemoteSizeState, cameraCaptureFps, cameraSetCaptureFps, rtspStartTestPattern,
   rtspStopTestPattern, rtspStartCamera, rtspStopCamera, rtspStartMic, rtspMicFormat, MicFormat, rtspStopMic,
@@ -35,11 +37,30 @@ export enum RtspEvent {
 export interface CameraRemoteSizeState {
   generation: number;
   running: boolean;
+  usb?: boolean;
   pattern?: boolean;
   front?: boolean;
   deviceId?: string;
   width: number;
   height: number;
+}
+
+export interface UsbLiveStatus {
+  phase: string;
+  error: string;
+  width: number;
+  height: number;
+  encodedWidth: number;
+  encodedHeight: number;
+  fps: number;
+}
+
+export interface CameraProbeStatus {
+  description?: string;
+  phase: string;
+  frames: number;
+  firstFrameMs: number;
+  error: string;
 }
 
 export interface RtspStatusInfo {
@@ -101,6 +122,43 @@ export class RtspServer {
 
   cameraDevices(): string {
     return cameraDevices();
+  }
+
+  usbCameraResolutions(id: string): string {
+    return usbCameraResolutions(id);
+  }
+
+  usbLiveSizes(raw: Uint8Array): string {
+    return usbLiveSizes(raw);
+  }
+
+  startUsbLive(fd: number, raw: Uint8Array, cameraId: string, width: number, height: number,
+    rotation: number, mirror: boolean): boolean {
+    return startUsbLive(this.handle, fd, raw, cameraId, width, height, rotation, mirror);
+  }
+
+  publishUsbLive(): boolean {
+    return publishUsbLive(this.handle);
+  }
+
+  usbLiveStatus(): UsbLiveStatus {
+    return JSON.parse(usbLiveStatus(this.handle)) as UsbLiveStatus;
+  }
+
+  startCameraProbe(pattern: boolean, id: string, width: number, height: number): boolean {
+    return startCameraProbe(this.handle, pattern, id, width, height);
+  }
+
+  startUvcProbe(fd: number, descriptor: Uint8Array): boolean {
+    return startUvcProbe(this.handle, fd, descriptor);
+  }
+
+  cameraProbeStatus(): CameraProbeStatus {
+    return JSON.parse(cameraProbeStatus(this.handle)) as CameraProbeStatus;
+  }
+
+  stopCameraProbe(): void {
+    stopCameraProbe(this.handle);
   }
 
   encoderOptions(mime: string): string {

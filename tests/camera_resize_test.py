@@ -63,6 +63,12 @@ class CameraResizeTest(unittest.TestCase):
     def test_camera_settings_contract(self):
         subprocess.run([self.exe, 'camera-settings'], check=True, timeout=30)
 
+    def test_usb_camera_selection_and_rebuild(self):
+        subprocess.run([self.exe, 'usb-camera'], check=True, timeout=30)
+
+    def test_usb_camera_scenes(self):
+        subprocess.run([self.exe, 'usb-scenes'], check=True, timeout=30)
+
     def test_dual_camera_integration(self):
         for mode in ('dual-surface', 'dual-osd'):
             with self.subTest(mode=mode):

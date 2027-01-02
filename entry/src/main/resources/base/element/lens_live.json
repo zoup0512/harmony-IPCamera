@@ -1,0 +1,33 @@
+{
+  "string": [
+    {"name":"lens_single_first","value":"Switch to a single camera first."},
+    {"name":"lens_pattern_first","value":"Stop the test pattern first."},
+    {"name":"lens_stop_rtmp","value":"Stop RTMP publishing before switching cameras."},
+    {"name":"lens_viewers_busy","value":"Wait for viewers to disconnect before switching cameras."},
+    {"name":"lens_motion_title","value":"Motion detection is on"},
+    {"name":"lens_motion_stop","value":"Switching cameras requires stopping motion detection and its recording."},
+    {"name":"lens_record_title","value":"Recording in progress"},
+    {"name":"lens_record_stop","value":"Stop and save the current recording before switching cameras."},
+    {"name":"lens_save_stop","value":"Stop and save"},
+    {"name":"lens_share_hint","value":"Once you switch, active network services will share this camera’s video."},
+    {"name":"lens_local_hint","value":"Only you can see this preview. Start the service to share it."},
+    {"name":"lens_share","value":"Switch and share"},
+    {"name":"lens_use","value":"Use this camera"},
+    {"name":"lens_private","value":"Local preview only"},
+    {"name":"lens_lost","value":"USB camera disconnected"},
+    {"name":"lens_stalled","value":"USB video interrupted"},
+    {"name":"lens_saved","value":"Recording saved."},
+    {"name":"lens_no_usb","value":"No USB camera detected. Check the cable and power."},
+    {"name":"lens_settings_hint","value":"Measured %s. Preview and confirm changes before sharing."},
+    {"name":"lens_avc","value":"USB cameras use H.264 at 4 Mbps with a 2-second keyframe interval."},
+    {"name":"lens_opening","value":"Waiting for USB video…"},
+    {"name":"lens_publishing","value":"Starting video stream…"},
+    {"name":"lens_rescan","value":"Scan again"},
+    {"name":"lens_other","value":"Choose another camera"},
+    {"name":"lens_found","value":"USB camera detected"},
+    {"name":"lens_view","value":"View"},
+    {"name":"lens_waiting","value":"Choose a USB camera"},
+    {"name":"lens_waiting_service","value":"RTSP on · Waiting for video"},
+    {"name":"lens_start_share","value":"Start and share"}
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "string": [
+    {"name": "uvc_start", "value": "UVC 直连 · %s"},
+    {"name": "uvc_denied", "value": "未获得 USB 设备访问权限。"},
+    {"name": "uvc_pending", "value": "等待 USB 设备授权…"},
+    {"name": "uvc_open_failed", "value": "无法打开 USB 设备，请重新连接后刷新。"},
+    {"name": "usb_probe_title", "value": "USB 摄像头诊断"},
+    {"name": "usb_probe_stop_service", "value": "停止本机服务后可测试 USB 摄像头。"},
+    {"name": "usb_probe_empty", "value": "CameraKit 未发现 USB 摄像头，请连接设备后刷新。"},
+    {"name": "usb_probe_bus", "value": "带视频接口的 USB 设备共 %d 台"},
+    {"name": "usb_probe_query_error", "value": "读取相机列表失败，请刷新重试。"},
+    {"name": "usb_probe_changed", "value": "USB 摄像头已断开或可用档位已变化，请确认选择后重新测试。"},
+    {"name": "usb_probe_rejected", "value": "无法启动测试，请确认本机服务已停止。"},
+    {"name": "usb_probe_failed", "value": "视频测试失败。"},
+    {"name": "usb_probe_pending", "value": "等待相机授权…"},
+    {"name": "usb_probe_starting", "value": "等待首个 H.264 关键帧…"},
+    {"name": "usb_probe_running", "value": "H.264 · %d 帧 · 首帧 %d 毫秒"},
+    {"name": "usb_probe_stopping", "value": "正在停止…"},
+    {"name": "usb_probe_start", "value": "测试 USB 摄像头"},
+    {"name": "usb_probe_allow", "value": "允许访问相机"},
+    {"name": "usb_probe_stop", "value": "停止测试"},
+    {"name": "usb_probe_refresh", "value": "刷新"},
+    {"name": "usb_probe_pattern", "value": "测试彩条"}
+  ]
+}

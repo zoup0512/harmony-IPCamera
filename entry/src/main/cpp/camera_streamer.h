@@ -43,7 +43,8 @@ class CameraStreamer {
              int iFrameIntervalMs, uint64_t previewSurfaceId, bool osdEnabled,
              FrameSink sink, ErrorSink onError, const std::string& deviceId = {},
              const std::string& encoderName = {}, int avcProfile = -1,
-             CaptureOrientation orientation = {});
+             CaptureOrientation orientation = {},
+             Camera_Connection connection = CAMERA_CONNECTION_BUILT_IN);
   void Stop();
   bool IsRunning() const { return running_.load(); }
   // Encoded pixels already have their final orientation, including for MP4.
@@ -55,6 +56,7 @@ class CameraStreamer {
   int CaptureWidth() const { return IsRunning() ? config_.width : 0; }
   int CaptureHeight() const { return IsRunning() ? config_.height : 0; }
   bool IsFront() const { return IsRunning() && config_.front; }
+  bool IsUsb() const { return IsRunning() && config_.connection == CAMERA_CONNECTION_USB_PLUGIN; }
   std::string DeviceId() const { return IsRunning() ? config_.deviceId : std::string{}; }
   int GopMs() const { return IsRunning() ? config_.iFrameMs : 0; }
   bool RequestKeyFrame();
@@ -87,6 +89,9 @@ class CameraStreamer {
   bool AttachPreview(uint64_t surfaceId);
 
  private:
+  // UVC uses the encoder's buffer path with an external NV12 producer.
+  friend class UvcEncoder;
+  void FeedNv12(const uint8_t* nv12, size_t size);
   void Cleanup();
   void Fail(const std::string& what, int err);
 
@@ -109,7 +114,9 @@ class CameraStreamer {
     int width = 0, height = 0, bitrate = 0, iFrameMs = 0;
     std::string mime, deviceId, encoderName;
     int avcProfile = -1;
+    Camera_Connection connection = CAMERA_CONNECTION_BUILT_IN;
     bool front = false, osd = false;
+    bool externalInput = false;
     CaptureOrientation orientation;  // Immutable across rebuilds of this run.
     CaptureRotation autoRotation = CaptureRotation::Auto;  // Resolved for the selected lens.
     uint64_t previewId = 0;
@@ -122,6 +129,8 @@ class CameraStreamer {
   void ApplyCaptureControls();
   Camera_ErrorCode ConfigureOutputs(const Camera_Profile& profile, uint64_t surfaceId,
                                     uint64_t uiSurfaceId);
+  Camera_ErrorCode ConfigureUsbOutput(const Camera_Profile& profile, uint64_t surfaceId,
+                                      bool supportsVideo, bool supportsDefault);
   bool StartRun(RunConfig config, FrameSink sink, ErrorSink onError, bool allowOsdFallback);
   ResizeResult ReplaceRun(const RunConfig& next);
   std::function<void(int, int)> formatSink_;

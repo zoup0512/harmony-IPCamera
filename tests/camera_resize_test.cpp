@@ -16,11 +16,13 @@ using Sizes = std::vector<Size>;
 using Camera_ErrorCode = int;
 using Camera_TorchMode = int;
 enum { CAMERA_OK, CAMERA_INVALID_ARGUMENT, CAMERA_POSITION_BACK, CAMERA_POSITION_FRONT,
-       CAMERA_FORMAT_YUV_420_SP };
+       CAMERA_POSITION_UNSPECIFIED, CAMERA_FORMAT_YUV_420_SP, CAMERA_OPERATION_NOT_ALLOWED,
+       CAMERA_UNRESOLVED_CONFLICTS_WITH_CURRENT_CONFIGURATIONS };
+enum Camera_Connection { CAMERA_CONNECTION_BUILT_IN, CAMERA_CONNECTION_USB_PLUGIN, CAMERA_CONNECTION_REMOTE };
 struct Camera_Manager {};
 struct Camera_Input { uint32_t mountDegrees; };
 enum Camera_FocusMode { FOCUS_MODE_MANUAL, FOCUS_MODE_CONTINUOUS_AUTO, FOCUS_MODE_AUTO, FOCUS_MODE_LOCKED };
-enum Camera_SceneMode { NORMAL_VIDEO };
+enum Camera_SceneMode { NORMAL_VIDEO, NORMAL_PHOTO };
 struct Camera_CaptureSession {
   Camera_FocusMode active = FOCUS_MODE_CONTINUOUS_AUTO;
   bool video = false, configuring = false, committed = false;
@@ -43,29 +45,58 @@ int OH_CaptureSession_SetFocusPoint(Camera_CaptureSession*,Camera_Point p) {
 }
 struct Camera_PreviewOutput { std::string id; bool video = false; Camera_CaptureSession* owner = nullptr; };
 struct Camera_Profile { int format; struct { uint32_t width, height; } size; };
-struct Camera_Device { const char* cameraId; int cameraPosition; uint32_t mountDegrees = 0; };
+struct Camera_Device {
+  const char* cameraId;
+  int cameraPosition;
+  uint32_t mountDegrees = 0;
+  Camera_Connection connectionType = CAMERA_CONNECTION_BUILT_IN;
+};
 struct Camera_OutputCapability { Camera_Profile** previewProfiles; unsigned previewProfilesSize; };
 struct Camera_FrameRateRange { unsigned min,max; };
 static Camera_Profile hd{CAMERA_FORMAT_YUV_420_SP,{1280,720}}, sd{CAMERA_FORMAT_YUV_420_SP,{640,480}},
     fhd{CAMERA_FORMAT_YUV_420_SP,{1920,1080}}, odd{CAMERA_FORMAT_YUV_420_SP,{333,222}}, hdr{99,{4000,3000}};
 static Camera_Profile *rear[]{&hd,&odd,nullptr,&sd,&hdr,&hd}, *front[]{&fhd,&hd}, *secondary[]{&fhd};
-static Camera_Device devices[]{{"wide",CAMERA_POSITION_BACK},{"tele",CAMERA_POSITION_BACK},{"selfie",CAMERA_POSITION_FRONT}};
+static std::vector<Camera_Device> devices{{"wide",CAMERA_POSITION_BACK},{"tele",CAMERA_POSITION_BACK},{"selfie",CAMERA_POSITION_FRONT}};
 static std::string opened, ui;
 static int outstandingLists, commitsToFail, osdStartsToFail, uiStartsToFail, windows, cameraOpens;
 static bool enumerateFails;
+static bool hasVideoScene = true, defaultAvailable = true, fullVideoAvailable = true, rejectVideoMode;
+static int fullVideoQueries, activePreviews;
 int OH_Camera_GetCameraManager(Camera_Manager** m) { *m=new Camera_Manager; return 0; }
 void OH_Camera_DeleteCameraManager(Camera_Manager* m) { assert(!outstandingLists); delete m; }
 int OH_CameraManager_GetSupportedCameras(Camera_Manager*,Camera_Device** d,uint32_t* n) {
   if (enumerateFails) return 1;
-  *d=devices; *n=3; ++outstandingLists; return 0;
+  *d=devices.data(); *n=static_cast<uint32_t>(devices.size()); ++outstandingLists; return 0;
 }
 void OH_CameraManager_DeleteSupportedCameras(Camera_Manager*,Camera_Device*,unsigned) { --outstandingLists; }
 int OH_CameraManager_GetSupportedCameraOutputCapability(Camera_Manager*,const Camera_Device* d,Camera_OutputCapability** c) {
+  if (!defaultAvailable) return CAMERA_INVALID_ARGUMENT;
   ++outstandingLists;
   std::string id=d->cameraId;
-  *c=new Camera_OutputCapability(id=="wide" ? Camera_OutputCapability{rear,6} :
+  *c=new Camera_OutputCapability(id=="wide" || d->connectionType==CAMERA_CONNECTION_USB_PLUGIN ? Camera_OutputCapability{rear,6} :
                                 id=="selfie" ? Camera_OutputCapability{front,2} : Camera_OutputCapability{secondary,1});
   return 0;
+}
+int OH_CameraManager_GetSupportedSceneModes(Camera_Device* d, Camera_SceneMode** modes, uint32_t* count) {
+  assert(d->connectionType == CAMERA_CONNECTION_USB_PLUGIN);
+  *modes = new Camera_SceneMode[2]{NORMAL_PHOTO, NORMAL_VIDEO};
+  *count = hasVideoScene ? 2 : 1;
+  ++outstandingLists;
+  return CAMERA_OK;
+}
+void OH_CameraManager_DeleteSceneModes(Camera_Manager*, Camera_SceneMode* modes) {
+  delete[] modes;
+  --outstandingLists;
+}
+int OH_CameraManager_GetSupportedFullCameraOutputCapabilityWithSceneMode(
+    Camera_Manager*, const Camera_Device* d, Camera_SceneMode mode, Camera_OutputCapability** c) {
+  assert(d->connectionType == CAMERA_CONNECTION_USB_PLUGIN && hasVideoScene && mode == NORMAL_VIDEO);
+  ++fullVideoQueries;
+  if (!fullVideoAvailable) return CAMERA_INVALID_ARGUMENT;
+  static Camera_Profile* video[]{&hd, &hdr, nullptr, &fhd, &odd};
+  *c = new Camera_OutputCapability{video, 5};
+  ++outstandingLists;
+  return CAMERA_OK;
 }
 void OH_CameraManager_DeleteSupportedCameraOutputCapability(Camera_Manager*,Camera_OutputCapability* c) { --outstandingLists; delete c; }
 static bool videoProfileAvailable = true;
@@ -83,6 +114,7 @@ void OH_CameraInput_Release(Camera_Input* p) { delete p; }
 int OH_CameraManager_CreateCaptureSession(Camera_Manager*,Camera_CaptureSession** s) { *s=new Camera_CaptureSession; return 0; }
 int OH_CaptureSession_SetSessionMode(Camera_CaptureSession* s, Camera_SceneMode mode) {
   assert(!s->configuring && mode == NORMAL_VIDEO);
+  if (rejectVideoMode) return CAMERA_OPERATION_NOT_ALLOWED;
   s->video = true;
   return CAMERA_OK;
 }
@@ -103,6 +135,7 @@ int OH_CaptureSession_CommitConfig(Camera_CaptureSession* s) {
 }
 void OH_CaptureSession_Release(Camera_CaptureSession* s) { delete s; }
 int OH_CameraManager_CreatePreviewOutput(Camera_Manager*,const Camera_Profile*,const char* id,Camera_PreviewOutput** p) {
+  ++activePreviews;
   *p=new Camera_PreviewOutput{id}; return 0;
 }
 int OH_PreviewOutput_Start(Camera_PreviewOutput* p) {
@@ -121,7 +154,7 @@ int OH_PreviewOutput_GetPreviewRotationWithoutDisplayRotation(Camera_PreviewOutp
   *angle=static_cast<Camera_ImageRotation>(output->owner->input->mountDegrees); return CAMERA_OK;
 }
 void OH_PreviewOutput_Stop(Camera_PreviewOutput*) {}
-void OH_PreviewOutput_Release(Camera_PreviewOutput* p) { delete p; }
+void OH_PreviewOutput_Release(Camera_PreviewOutput* p) { --activePreviews; delete p; }
 int OH_CameraManager_SetTorchMode(Camera_Manager*,int) { return 0; }
 static Camera_FrameRateRange activeRate{15,30};
 int OH_PreviewOutput_GetSupportedFrameRates(Camera_PreviewOutput*,Camera_FrameRateRange** r,uint32_t* n) {
@@ -298,6 +331,11 @@ struct OsdPipeline {
     w=angle%180?height:width; h=angle%180?width:height;
     ui=std::to_string(id); *surface=2; feed=sink; return true;
   }
+  bool StartExternal(int width, int height, uint64_t id, Sink sink, std::function<void(const std::string&)> error,
+                     CaptureOrientation orientation) {
+    uint64_t unused = 0;
+    return Start(width, height, id, &unused, sink, error, orientation);
+  }
   int rotation() const { return angle; } int OutWidth() const { return w; } int OutHeight() const { return h; }
   bool SetUiSurface(uint64_t id) { ui=std::to_string(id); return true; }
   void SetPreOverlay(decltype(dualMockHook) cb) { assert(!feed); dualMockHook=std::move(cb); }
@@ -308,6 +346,114 @@ struct OsdPipeline {
 #include "camera_streamer.cpp"
 #include "camera_capabilities.cpp"
 #include "camera_dual_integration_cases.h"
+
+static void TestUsbCamera() {
+  using namespace ipcam;
+  using Result = CameraStreamer::ResizeResult;
+  constexpr auto usb = CAMERA_CONNECTION_USB_PLUGIN;
+  devices = {{"usb-back", CAMERA_POSITION_BACK, 0, usb},
+             {"usb-front", CAMERA_POSITION_FRONT, 0, usb},
+             {"usb-a", CAMERA_POSITION_UNSPECIFIED, 0, usb},
+             {"remote", CAMERA_POSITION_BACK, 0, CAMERA_CONNECTION_REMOTE},
+             {"wide", CAMERA_POSITION_BACK}, {"selfie", CAMERA_POSITION_FRONT}};
+  const std::string builtins = R"([{"id":"wide","front":false},{"id":"selfie","front":true}])";
+  assert(CameraDevicesJson() == builtins);
+  assert(CameraResolutionsJson(false) == R"([{"width":1280,"height":720},{"width":640,"height":480}])");
+  assert(CameraResolutionsJson(true, "usb-front") == "[]");
+  assert(CameraResolutionsJson(false, "usb-back") == "[]");
+  assert(CameraResolutionsJson(false, "remote", CAMERA_CONNECTION_REMOTE) == "[]");
+  assert(CameraResolutionsJson(false, "wide", usb) == "[]");
+  assert(CameraResolutionsJson(false, "", usb) == "[]");
+  assert(CameraResolutionsJson(false, "usb-a", usb) ==
+         R"([{"width":1280,"height":720},{"width":1920,"height":1080},{"width":640,"height":480}])");
+  CameraStreamer camera;
+  expectedMime = "video/avc";
+  expectedOsd = true;
+  camera.SetVideoFormatCallback([](int w, int h) { formats.emplace_back(w, h); });
+  auto start = [&](const std::string& id, Size size = {1280, 720}, CaptureRotation rotation = CaptureRotation::Deg0) {
+    return camera.Start(size.first, size.second, 1876000, "video/avc", false, 1234, 74, false,
+                        {}, {}, id, {}, -1, {rotation, false}, usb);
+  };
+  assert(!start("") && !start("remote") && !start("missing") && !start("wide"));
+  devices.push_back(devices[2]);
+  assert(!start("usb-a") && CameraResolutionsJson(false, "usb-a", usb) == "[]");
+  devices.back().connectionType = CAMERA_CONNECTION_BUILT_IN;
+  assert(!start("usb-a"));
+  devices.pop_back();
+  assert(!cameraOpens && !outstandingLists);
+
+  for (const auto* id : {"usb-front", "usb-back", "usb-a"}) {
+    assert(start(id) && camera.IsUsb() && opened == id && camera.DeviceId() == id);
+    assert(activePreviews == 1 && ui == "74" && !windows);
+    assert(camera.SetCaptureFps(1, 30) && !camera.SetTorch(true) && !camera.SwitchFacing());
+    const DualCameraPlan plan{id, "selfie", 0, 1, 1280, 720, 1280, 720};
+    assert(camera.SetDualLayout(1, &plan) == Result::Rejected && !dualAttempts);
+    camera.Stop();
+    assert(!camera.IsUsb() && !activePreviews && !outstandingLists);
+  }
+
+  // A fixed upright correction and Auto both use a single pixel surface.
+  rotationUnknown = true;
+  assert(start("usb-a", {1280, 720}, CaptureRotation::Auto));
+  assert(OsdPipeline::lastRotation == 0 && rotationSurface == "2" && activePreviews == 1);
+  const int before = starts;
+  assert(camera.AttachPreview(91) && ui == "91" && starts == before);
+  std::swap(devices[0], devices[2]);
+  assert(camera.AvailableResolutions() == Sizes({{1280, 720}, {1920, 1080}, {640, 480}}));
+  assert(camera.ChangeResolution(640, 480) == Result::Changed && opened == "usb-a");
+  assert(!camera.SetCaptureFps(1, 30));  // Only the default scene has this profile.
+  assert(camera.ChangeResolution(1920, 1080) == Result::Changed && opened == "usb-a");
+  assert(camera.SetCaptureFps(1, 30) && camera.Restart() && opened == "usb-a");
+  devices[0].cameraId = "usb-new";
+  const int previousOpens = cameraOpens;
+  assert(camera.AvailableResolutions().empty() && camera.ChangeResolution(640, 480) == Result::Rejected);
+  assert(!camera.Restart() && !camera.IsRunning() && cameraOpens == previousOpens);
+  assert(!start("usb-a") && start("usb-new"));
+  devices.erase(devices.begin());
+  assert(!camera.Restart() && cameraOpens == previousOpens + 1);
+  assert(!live && !outstandingLists && !activePreviews);
+}
+
+static void TestUsbScenes() {
+  using namespace ipcam;
+  const auto usb = CAMERA_CONNECTION_USB_PLUGIN;
+  devices = {{"external", CAMERA_POSITION_UNSPECIFIED, 0, usb}};
+  expectedMime = "video/avc";
+  expectedOsd = true;
+  CameraStreamer camera;
+  camera.SetVideoFormatCallback([](int w, int h) { formats.emplace_back(w, h); });
+  auto start = [&](int width, int height) {
+    return camera.Start(width, height, 1876000, "video/avc", false, 1234, 0, false,
+                        {}, {}, "external", {}, -1, {CaptureRotation::Deg0, false}, usb);
+  };
+  hasVideoScene = false;
+  assert(start(1280, 720) && !camera.SetCaptureFps(1, 30) && !fullVideoQueries);
+  camera.Stop();
+  hasVideoScene = true;
+  fullVideoAvailable = false;
+  assert(start(1280, 720) && !camera.SetCaptureFps(1, 30) && fullVideoQueries == 1);
+  camera.Stop();
+  fullVideoAvailable = true;
+  defaultAvailable = false;
+  assert(start(1920, 1080) && camera.SetCaptureFps(1, 30));
+  camera.Stop();
+  defaultAvailable = true;
+  // A video-only size must never leak into a default session.
+  rejectVideoMode = true;
+  assert(!start(1920, 1080) && !live && !activePreviews);
+  assert(start(1280, 720) && !camera.SetCaptureFps(1, 30));
+  camera.Stop();
+  rejectVideoMode = false;
+  commitsToFail = 1;
+  assert(!start(1920, 1080) && !live && !activePreviews);
+  commitsToFail = 1;
+  assert(start(1280, 720) && !camera.SetCaptureFps(1, 30) && activePreviews == 1);
+  camera.Stop();
+  osdStartsToFail = 1;
+  assert(!start(1280, 720));
+  OsdPipeline::pixelSurfaceAvailable = false;
+  assert(!start(1280, 720) && !live && !windows && !activePreviews && !outstandingLists);
+}
 
 static void TestCameraSettings() {
   using namespace ipcam;
@@ -525,6 +671,8 @@ static void TestEncoderSurfaceProbe() {
 
 int main(int argc,char** argv) {
   assert(argc==2);
+  if (std::string(argv[1])=="usb-camera") { TestUsbCamera(); return 0; }
+  if (std::string(argv[1])=="usb-scenes") { TestUsbScenes(); return 0; }
   if (std::string(argv[1])=="padded-input") { TestPaddedInput(); return 0; }
   if (std::string(argv[1])=="encoder-surface-probe") { TestEncoderSurfaceProbe(); return 0; }
   if (std::string(argv[1])=="capture-orientation") { TestCaptureOrientation(); return 0; }

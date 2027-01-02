@@ -12,6 +12,7 @@ HOST = r'''
 #include <cassert>
 #include <cstdlib>
 #include <functional>
+#include <utility>
 #include "flv_stream.h"
 
 namespace ipcam {
@@ -21,10 +22,14 @@ struct CameraStreamer {
   void SetTorch(bool) {}
 };
 using TestPatternSource = CameraStreamer;
+using UsbLiveSource = CameraStreamer;
 }
 
 struct VideoCache {
   bool ready = false;
+  int disconnected = 0;
+  void SetMotionEnabled(bool) {}
+  void DisconnectVideoClients() { ++disconnected; }
   void ResetVideoInput() { ready = false; }
   void ResetVideoParams(bool) { ready = false; }
 };
@@ -35,6 +40,12 @@ struct ServerHolder {
   std::atomic<bool> torchOn{false}, videoIsH265{false}, webParamsInjected{false};
   // @INITIAL_SIZE@
   std::unique_ptr<ipcam::CameraStreamer> camera;
+  std::unique_ptr<ipcam::UsbLiveSource> usbLive;
+  bool usbSharing = false, usbRecordFailed = false;
+  int stops = 0;
+  void StopRtmpOutputs() {}
+  bool StopRecorderOutput() { ++stops; return false; }
+  std::unique_ptr<VideoCache> http = std::make_unique<VideoCache>();
   std::unique_ptr<ipcam::TestPatternSource> pattern;
   VideoCache server;
   std::unique_ptr<VideoCache> webStream = std::make_unique<VideoCache>();
@@ -91,9 +102,29 @@ void CheckStop(bool useCamera) {
   assert(holder.flv->Open(reader) == Flv::OpenResult::Ok);
 }
 
+void CheckUsbStop(bool published) {
+  ServerHolder holder;
+  holder.usbLive = std::make_unique<ipcam::UsbLiveSource>();
+  holder.usbSharing = published;
+  bool drained = false;
+  holder.usbLive->drain = [&] {
+    std::lock_guard<std::mutex> control(holder.mediaControlMu);
+    assert(!holder.usbLive && !holder.stops);
+    drained = true;
+    holder.server.ready = published;
+  };
+  RtspStopCamera(&holder, nullptr);
+  RtspStopCamera(&holder, nullptr);
+  assert(drained && !holder.server.ready && !holder.usbSharing);
+  assert(holder.server.disconnected == int(published) && holder.http->disconnected == int(published));
+  assert(holder.stops == int(published) && holder.usbRecordFailed == published);
+}
+
 int main() {
   CheckStop(true);
   CheckStop(false);
+  CheckUsbStop(true);
+  CheckUsbStop(false);
 }
 '''
 
@@ -104,7 +135,7 @@ class VideoSourceStopTest(unittest.TestCase):
         source = HOST.replace('// @ENCODED_SIZE@', definition(napi, 'struct EncodedSize {') + ';')
         source = source.replace('// @INITIAL_SIZE@', definition(napi, 'std::atomic<EncodedSize> encodedSize') + ';')
         source = source.replace('// @CONTROLS@', '\n'.join(definition(napi, name) for name in (
-            'void ResetVideoFormat(', 'void StopCameraOutput(')))
+            'void ResetVideoFormat(', 'void StopCameraOutput(', 'void FinishUsbOutput(', 'void StopUsbLive(')))
         source = source.replace('// @STOP_ENTRIES@', '\n'.join(definition(napi, name) for name in (
             'napi_value RtspStopCamera(', 'napi_value RtspStopTestPattern(')))
         with tempfile.TemporaryDirectory() as tmp:

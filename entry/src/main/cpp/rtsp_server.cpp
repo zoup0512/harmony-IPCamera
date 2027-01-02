@@ -546,6 +546,17 @@ int RtspServer::ClientCount() {
   return static_cast<int>(sessions_.size());
 }
 
+void RtspServer::DisconnectVideoClients() {
+  // Reaping stays on the listener thread. Holding sessionsMu_ across shutdown
+  // prevents Finalize from closing and recycling the descriptor underneath us.
+  std::lock_guard<std::mutex> lk(sessionsMu_);
+  ++videoGeneration_;
+  for (const auto& session : sessions_) {
+    session->RequestStop("video source changed");
+    session->InterruptSocket();
+  }
+}
+
 void RtspServer::CloseListeners() {
   for (int i = 0; i < listenerCount_; ++i) { ::close(listeners_[i]); listeners_[i] = -1; }
   listenerCount_ = 0;
@@ -574,6 +585,7 @@ void RtspServer::AcceptLoop() {
 }
 
 void RtspServer::AcceptOne(int listenFd) {
+  const auto generation = videoGeneration_.load();
   Endpoint peer, local;
   int cfd = ::accept(listenFd, peer.ptr(), &peer.len);
   if (cfd < 0) return;
@@ -591,7 +603,7 @@ void RtspServer::AcceptOne(int listenFd) {
   char sid[16];
   snprintf(sid, sizeof(sid), "%08x", RandomU32());
   s->id = sid;
-  if (!TryAddSession(s)) { ::close(cfd); return; }
+  if (!TryAddSession(s, generation)) { ::close(cfd); return; }
   if (s->Start()) {
     Notify(RtspEvent::kClientConnected, ClientCount(), s->peerIp);
   } else {
@@ -615,9 +627,9 @@ void RtspServer::EndVideoChange() {
   videoChangeInProgress_ = false;
 }
 
-bool RtspServer::TryAddSession(const std::shared_ptr<Session>& session) {
+bool RtspServer::TryAddSession(const std::shared_ptr<Session>& session, uint64_t generation) {
   std::lock_guard<std::mutex> lk(sessionsMu_);
-  if (videoChangeInProgress_ || sessions_.size() >= kMaxSessions) return false;
+  if (generation != videoGeneration_ || videoChangeInProgress_ || sessions_.size() >= kMaxSessions) return false;
   sessions_.push_back(session);
   return true;
 }
@@ -721,12 +733,13 @@ RtspServer::AacInfo RtspServer::GetAacInfo() const {
   return aac_;
 }
 
-void RtspServer::PushH264(const uint8_t* data, size_t size, TimestampUs tsUs) {
-  if (!running_.load() || data == nullptr || size < 5) return;
+RtspServer::Picture RtspServer::PushH264(const uint8_t* data, size_t size, TimestampUs tsUs) {
+  if (!running_.load() || data == nullptr || size < 5) return Picture::None;
   if (tsUs == kNoTimestampUs) tsUs = NowUs();
-  if (tsUs < 0) return;
+  if (tsUs < 0) return Picture::None;
   std::vector<NalView> nals = SplitAnnexB(data, size);
-  if (nals.empty()) return;
+  if (nals.empty()) return Picture::None;
+  Picture picture = Picture::None;
   bool h265 = false;
   bool codecDetected = false;
   {
@@ -773,6 +786,10 @@ void RtspServer::PushH264(const uint8_t* data, size_t size, TimestampUs tsUs) {
       size_t len = nal.size;
       while (len > 1 && nal.data[len - 1] == 0x00) --len;
       UpdateParamSetsLocked(nal.data, len);
+      if (len < 2 || picture == Picture::RandomAccess) continue;
+      const int type = h265 ? ((nal.data[0] >> 1) & 63) : (nal.data[0] & 31);
+      if (h265 ? (type >= 16 && type <= 21) : type == 5) picture = Picture::RandomAccess;
+      else if (h265 ? type < 16 : (type >= 1 && type <= 4)) picture = Picture::Inter;
     }
   }
   if (!codecDetected) {
@@ -796,6 +813,7 @@ void RtspServer::PushH264(const uint8_t* data, size_t size, TimestampUs tsUs) {
     snapshot = sessions_;
   }
   for (const auto& session : snapshot) session->EnqueueVideo(immutableFrame);
+  return picture;
 }
 
 void RtspServer::PushAdts(const uint8_t* data, size_t size, TimestampUs tsUs) {

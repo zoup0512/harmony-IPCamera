@@ -17,12 +17,14 @@ class CameraProfiles {
   CameraProfiles(const CameraProfiles&) = delete;
   CameraProfiles& operator=(const CameraProfiles&) = delete;
 
-  // Empty id selects the first lens of this facing (the settings selector).
-  // A running stream pins its selected id even if CameraKit reorders devices.
-  Camera_ErrorCode Load(bool front, const char*& failedStep, const std::string& id = {});
+  // Only built-in lenses can be selected by facing. USB requires a unique,
+  // explicit ID, even if the camera reports a front or rear position.
+  Camera_ErrorCode Load(bool front, const char*& failedStep, const std::string& id = {},
+                        Camera_Connection connection = CAMERA_CONNECTION_BUILT_IN);
   std::vector<std::pair<int, int>> Resolutions() const;
   const Camera_Device* Device() const { return device_; }
   const Camera_Profile* Exact(int width, int height) const;
+  bool SupportsDefaultPreview(const Camera_Profile& profile) const;
   bool SupportsVideoPreview(const Camera_Profile& profile) const;
   std::string ResolutionsJson() const;
   void Free();
@@ -33,10 +35,12 @@ class CameraProfiles {
   uint32_t count_ = 0;
   const Camera_Device* device_ = nullptr;
   Camera_OutputCapability* caps_ = nullptr;
+  Camera_OutputCapability* videoCaps_ = nullptr;
 };
 
 // Does not open a camera. [] means there is no selectable resolution.
-std::string CameraResolutionsJson(bool front, const std::string& deviceId = {});
+std::string CameraResolutionsJson(bool front, const std::string& deviceId = {},
+                                  Camera_Connection connection = CAMERA_CONNECTION_BUILT_IN);
 std::string CameraDevicesJson();
 std::string EncoderOptionsJson(const std::string& mime);
 

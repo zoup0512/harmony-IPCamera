@@ -1,0 +1,33 @@
+{
+  "string": [
+    {"name":"lens_single_first","value":"请先切换到单摄模式。"},
+    {"name":"lens_pattern_first","value":"请先停止测试画面。"},
+    {"name":"lens_stop_rtmp","value":"请先停止 RTMP 推流，再切换摄像头。"},
+    {"name":"lens_viewers_busy","value":"有人正在观看，请等观看端断开后再切换。"},
+    {"name":"lens_motion_title","value":"移动侦测已开启"},
+    {"name":"lens_motion_stop","value":"切换镜头前需要关闭移动侦测并结束本次侦测录像。"},
+    {"name":"lens_record_title","value":"正在录像"},
+    {"name":"lens_record_stop","value":"切换摄像头前，需要先结束并保存当前录像。"},
+    {"name":"lens_save_stop","value":"结束并保存"},
+    {"name":"lens_share_hint","value":"切换后，已开启的网络服务将提供这个镜头的画面。"},
+    {"name":"lens_local_hint","value":"画面仅在本机显示。启动服务后可共享给观看端。"},
+    {"name":"lens_share","value":"切换并共享"},
+    {"name":"lens_use","value":"使用此镜头"},
+    {"name":"lens_private","value":"仅本机试看"},
+    {"name":"lens_lost","value":"USB 摄像头已断开"},
+    {"name":"lens_stalled","value":"USB 视频已中断"},
+    {"name":"lens_saved","value":"本段录像已保存。"},
+    {"name":"lens_no_usb","value":"未检测到 USB 摄像头，请检查连接和供电。"},
+    {"name":"lens_settings_hint","value":"实测 %s。调整后会重新试看，确认后再共享。"},
+    {"name":"lens_avc","value":"USB 摄像头使用 H.264 编码，码率 4 Mbps，关键帧间隔 2 秒。"},
+    {"name":"lens_opening","value":"正在等待 USB 摄像头画面…"},
+    {"name":"lens_publishing","value":"正在启动视频传输…"},
+    {"name":"lens_rescan","value":"重新检测"},
+    {"name":"lens_other","value":"选择其他摄像头"},
+    {"name":"lens_found","value":"发现 USB 摄像头"},
+    {"name":"lens_view","value":"查看"},
+    {"name":"lens_waiting","value":"请选择 USB 摄像头"},
+    {"name":"lens_waiting_service","value":"RTSP 已开启 · 等待视频源"},
+    {"name":"lens_start_share","value":"启动并共享"}
+  ]
+}

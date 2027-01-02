@@ -134,6 +134,20 @@ void TestRtsp() {
   push({0,0,1,0x68,0xce});
   assert(s.GetVideoParams().ready && !s.GetVideoParams().h265);
   assert(Describe(fd).find("sprop-parameter-sets=") != std::string::npos);
+  // A source replacement must close both a viewer and any accepted client
+  // that has not yet been added to the session table.
+  accepted = false;
+  pauseAdmission = true;
+  int pending = Connect();
+  Wait([&]{ return accepted.load(); });
+  s.DisconnectVideoClients();
+  pauseAdmission = false;
+  assert(recv(fd, &c, 1, 0) == 0);
+  assert(recv(pending, &c, 1, 0) == 0);
+  close(pending);
+  close(fd);
+  fd = Connect();
+  assert(Describe(fd).find("H264/90000") != std::string::npos);
   close(fd);
   s.Stop();
 }

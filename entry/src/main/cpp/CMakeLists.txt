@@ -10,6 +10,12 @@ add_library(streaming SHARED
         rtmp_viewer.cpp
         rtsp_client_digest.cpp
         camera_capabilities.cpp
+        camera_probe.cpp
+        usb_live_source.cpp
+        uvc_capture.cpp
+        uvc_transfer.cpp
+        uvc_frames.cpp
+        uvc_encoder.cpp
         dual_camera.cpp
         dual_camera_layout.cpp
         test_source.cpp
@@ -54,4 +60,5 @@ target_link_libraries(streaming PUBLIC
         libnative_buffer.so
         libnative_drawing.so
         libpixelmap.so
+        libimage_source.so
         libace_ndk.z.so)

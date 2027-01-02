@@ -20,6 +20,25 @@ bool Usable(const Camera_Profile* p) {
          p->size.width % 2 == 0 && p->size.height % 2 == 0;
 }
 
+const Camera_Profile* FindPreview(const Camera_OutputCapability* caps, uint32_t width, uint32_t height) {
+  if (!caps || !caps->previewProfiles) return nullptr;
+  for (uint32_t i = 0; i < caps->previewProfilesSize; ++i) {
+    const auto* p = caps->previewProfiles[i];
+    if (Usable(p) && p->size.width == width && p->size.height == height) return p;
+  }
+  return nullptr;
+}
+
+bool HasVideoScene(Camera_Manager* manager, Camera_Device* device) {
+  Camera_SceneMode* modes = nullptr;
+  uint32_t count = 0;
+  const auto err = OH_CameraManager_GetSupportedSceneModes(device, &modes, &count);
+  const bool supported = err == CAMERA_OK && modes &&
+      std::find(modes, modes + count, NORMAL_VIDEO) != modes + count;
+  if (modes) OH_CameraManager_DeleteSceneModes(manager, modes);
+  return supported;
+}
+
 using Range = std::pair<uint32_t, uint32_t>;
 bool ValidRange(const Camera_FrameRateRange& r) {
   return r.min > 0 && r.min <= r.max && r.max <= std::numeric_limits<int32_t>::max();
@@ -47,67 +66,94 @@ std::string RangeJson(uint32_t min, uint32_t max) {
 }  // namespace
 
 void CameraProfiles::Free() {
+  if (videoCaps_) OH_CameraManager_DeleteSupportedCameraOutputCapability(manager_, videoCaps_);
   if (caps_) OH_CameraManager_DeleteSupportedCameraOutputCapability(manager_, caps_);
   if (devices_) OH_CameraManager_DeleteSupportedCameras(manager_, devices_, count_);
+  videoCaps_ = nullptr;
   caps_ = nullptr;
   devices_ = nullptr;
   device_ = nullptr;
   count_ = 0;
 }
 
-Camera_ErrorCode CameraProfiles::Load(bool front, const char*& failedStep, const std::string& id) {
+Camera_ErrorCode CameraProfiles::Load(bool front, const char*& failedStep, const std::string& id,
+                                      Camera_Connection connection) {
   Free();
+  const bool usb = connection == CAMERA_CONNECTION_USB_PLUGIN;
+  failedStep = "Invalid camera selection";
+  if ((usb && id.empty()) || (!usb && connection != CAMERA_CONNECTION_BUILT_IN)) return CAMERA_INVALID_ARGUMENT;
   failedStep = "GetSupportedCameras";
   if (!manager_) return CAMERA_INVALID_ARGUMENT;
   auto err = OH_CameraManager_GetSupportedCameras(manager_, &devices_, &count_);
   if (err != CAMERA_OK) return err;
-  failedStep = front ? "Front camera unavailable" : "Back camera unavailable";
+  failedStep = usb ? "USB camera unavailable" : (front ? "Front camera unavailable" : "Back camera unavailable");
+  Camera_Device* selected = nullptr;
   for (uint32_t i = 0; devices_ && i < count_; ++i) {
-    if (devices_[i].cameraPosition == (front ? CAMERA_POSITION_FRONT : CAMERA_POSITION_BACK) &&
-        devices_[i].cameraId && *devices_[i].cameraId && (id.empty() || id == devices_[i].cameraId)) {
-      device_ = &devices_[i];
+    auto& d = devices_[i];
+    if (!d.cameraId || !*d.cameraId || (!id.empty() && id != d.cameraId)) continue;
+    if (usb) {
+      // Reject ambiguous IDs, including a collision with a non-USB device.
+      if (selected || d.connectionType != connection) return CAMERA_INVALID_ARGUMENT;
+      selected = &d;
+    } else if (d.connectionType == connection &&
+               d.cameraPosition == (front ? CAMERA_POSITION_FRONT : CAMERA_POSITION_BACK)) {
+      selected = &d;
       break;
     }
   }
-  if (!device_) return CAMERA_INVALID_ARGUMENT;
+  if (!selected) return CAMERA_INVALID_ARGUMENT;
+  device_ = selected;
+  if (usb && HasVideoScene(manager_, selected)) {
+    err = OH_CameraManager_GetSupportedFullCameraOutputCapabilityWithSceneMode(
+        manager_, device_, NORMAL_VIDEO, &videoCaps_);
+    if (err != CAMERA_OK && videoCaps_) {
+      OH_CameraManager_DeleteSupportedCameraOutputCapability(manager_, videoCaps_);
+      videoCaps_ = nullptr;
+    }
+  }
   failedStep = "GetSupportedCameraOutputCapability";
   err = OH_CameraManager_GetSupportedCameraOutputCapability(manager_, device_, &caps_);
-  if (err != CAMERA_OK) return err;
-  return caps_ && caps_->previewProfiles ? CAMERA_OK : CAMERA_INVALID_ARGUMENT;
+  if (err != CAMERA_OK && caps_) {
+    OH_CameraManager_DeleteSupportedCameraOutputCapability(manager_, caps_);
+    caps_ = nullptr;
+  }
+  if ((videoCaps_ && videoCaps_->previewProfiles) || (caps_ && caps_->previewProfiles)) return CAMERA_OK;
+  return err == CAMERA_OK ? CAMERA_INVALID_ARGUMENT : err;
 }
 
 const Camera_Profile* CameraProfiles::Exact(int width, int height) const {
-  if (!caps_ || !caps_->previewProfiles || width <= 0 || height <= 0) return nullptr;
-  for (uint32_t i = 0; i < caps_->previewProfilesSize; ++i) {
-    const auto* p = caps_->previewProfiles[i];
-    if (Usable(p) && p->size.width == static_cast<uint32_t>(width) &&
-        p->size.height == static_cast<uint32_t>(height)) return p;
-  }
-  return nullptr;
+  if (width <= 0 || height <= 0) return nullptr;
+  const auto* video = FindPreview(videoCaps_, width, height);
+  return video ? video : FindPreview(caps_, width, height);
+}
+
+bool CameraProfiles::SupportsDefaultPreview(const Camera_Profile& profile) const {
+  return Usable(&profile) && FindPreview(caps_, profile.size.width, profile.size.height);
 }
 
 bool CameraProfiles::SupportsVideoPreview(const Camera_Profile& profile) const {
+  if (!device_ || !Usable(&profile)) return false;
+  if (device_->connectionType == CAMERA_CONNECTION_USB_PLUGIN) {
+    return FindPreview(videoCaps_, profile.size.width, profile.size.height) != nullptr;
+  }
   Camera_OutputCapability* video = nullptr;
   const auto err = OH_CameraManager_GetSupportedCameraOutputCapabilityWithSceneMode(
       manager_, device_, NORMAL_VIDEO, &video);
-  const bool supported = err == CAMERA_OK && video && video->previewProfiles &&
-      std::any_of(video->previewProfiles, video->previewProfiles + video->previewProfilesSize,
-                  [&profile](const Camera_Profile* p) {
-                    return p && p->format == profile.format && p->size.width == profile.size.width &&
-                           p->size.height == profile.size.height;
-                  });
+  const bool supported = err == CAMERA_OK && FindPreview(video, profile.size.width, profile.size.height);
   if (video) OH_CameraManager_DeleteSupportedCameraOutputCapability(manager_, video);
   return supported;
 }
 
 std::vector<std::pair<int, int>> CameraProfiles::Resolutions() const {
   std::vector<std::pair<int, int>> sizes;
-  if (!caps_ || !caps_->previewProfiles) return sizes;
-  for (uint32_t i = 0; i < caps_->previewProfilesSize; ++i) {
-    const auto* p = caps_->previewProfiles[i];
-    if (!Usable(p)) continue;
-    const std::pair<int, int> size{p->size.width, p->size.height};
-    if (std::find(sizes.begin(), sizes.end(), size) == sizes.end()) sizes.push_back(size);
+  for (const auto* caps : {videoCaps_, caps_}) {
+    if (!caps || !caps->previewProfiles) continue;
+    for (uint32_t i = 0; i < caps->previewProfilesSize; ++i) {
+      const auto* p = caps->previewProfiles[i];
+      if (!Usable(p)) continue;
+      const std::pair<int, int> size{p->size.width, p->size.height};
+      if (std::find(sizes.begin(), sizes.end(), size) == sizes.end()) sizes.push_back(size);
+    }
   }
   return sizes;
 }
@@ -191,7 +237,7 @@ std::string CameraDevicesJson() {
       OH_CameraManager_GetSupportedCameras(manager, &devices, &count) == CAMERA_OK && devices) {
     for (uint32_t i = 0; i < count; ++i) {
       const auto& d = devices[i];
-      if (!d.cameraId || !*d.cameraId ||
+      if (d.connectionType != CAMERA_CONNECTION_BUILT_IN || !d.cameraId || !*d.cameraId ||
           (d.cameraPosition != CAMERA_POSITION_FRONT && d.cameraPosition != CAMERA_POSITION_BACK)) continue;
       Camera_OutputCapability* caps = nullptr;
       bool usable = OH_CameraManager_GetSupportedCameraOutputCapability(manager, &d, &caps) == CAMERA_OK &&
@@ -249,14 +295,14 @@ bool CheckEncoderChoice(const std::string& mime, const std::string& name, int pr
   return std::find(profiles.begin(), profiles.end(), profile) != profiles.end();
 }
 
-std::string CameraResolutionsJson(bool front, const std::string& deviceId) {
+std::string CameraResolutionsJson(bool front, const std::string& deviceId, Camera_Connection connection) {
   Camera_Manager* manager = nullptr;
   auto err = OH_Camera_GetCameraManager(&manager);
   std::string result = "[]";
   if (err == CAMERA_OK && manager) {
     CameraProfiles profiles(manager);
     const char* step = nullptr;
-    if (profiles.Load(front, step, deviceId) == CAMERA_OK) result = profiles.ResolutionsJson();
+    if (profiles.Load(front, step, deviceId, connection) == CAMERA_OK) result = profiles.ResolutionsJson();
   }
   if (manager) OH_Camera_DeleteCameraManager(manager);
   return result;

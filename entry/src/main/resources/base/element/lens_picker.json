@@ -1,0 +1,14 @@
+{
+  "string": [
+    {"name": "lens_picker_title", "value": "Choose a camera"},
+    {"name": "lens_picker_builtin", "value": "Built-in cameras"},
+    {"name": "lens_picker_front", "value": "Front camera"},
+    {"name": "lens_picker_rear", "value": "Rear camera"},
+    {"name": "lens_picker_usb", "value": "USB cameras"},
+    {"name": "lens_picker_selected", "value": "Selected"},
+    {"name": "lens_picker_empty", "value": "Connect a USB camera, then refresh."},
+    {"name": "lens_picker_authorize", "value": "Allow access on first use"},
+    {"name": "lens_picker_pending", "value": "Waiting for camera access…"},
+    {"name": "lens_picker_close", "value": "Close camera picker"}
+  ]
+}

@@ -887,6 +887,7 @@ class ArchiveNapiHostTest(unittest.TestCase):
 #include <cassert>
 #include <mutex>
 #include <thread>
+#include <utility>
 using Bytes=std::vector<uint8_t>;
 namespace ipcam {
 enum class RtspEvent { kServerError };
@@ -920,11 +921,14 @@ struct Holder {
   std::mutex mediaControlMu,cameraMu,outputsMu;
   struct Camera {
     bool IsRunning() const {return true;}
+    bool published=false;
+    bool IsPublished() const {return published;}
     int Orientation() const {return 90;}
     int GopMs() const {return 30000;}
     int requests=0;
     bool RequestKeyFrame(){++requests;return true;}
-  } active, *camera=nullptr, *pattern=nullptr;
+  } active, *camera=nullptr, *pattern=nullptr, *usbLive=nullptr;
+  bool usbRecordFailed=false;
   struct Server{struct VP{bool ready=true,h265=false;Bytes vps,sps{7},pps{8};} vp;
     VP GetVideoParams(){return vp;} int ClientCount(){return 0;}} server;
   struct Size{int width,height;};std::atomic<Size> encodedSize{Size{640,480}};
@@ -952,6 +956,13 @@ int main(){
   assert(h.StartRecording("p",{},nullptr) && h.active.requests==3);
   writerOK=false;
   assert(!h.StopRecorderOutput() && !h.recorder);
+  h.usbRecordFailed=true;
+  assert(!h.StopRecorderOutput() && h.StopRecorderOutput());
+  h.pattern=nullptr;h.usbLive=&h.active;
+  assert(!h.StartRecording("p",{},nullptr));
+  writerOK=true;h.active.published=true;
+  assert(h.StartRecording("p",{},nullptr) && h.active.requests==4);
+  assert(h.StopRecorderOutput());
 }
 '''
         with tempfile.TemporaryDirectory() as tmp:

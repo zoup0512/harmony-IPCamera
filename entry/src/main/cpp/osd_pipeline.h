@@ -55,6 +55,11 @@ class OsdPipeline {
   bool Start(int reqWidth, int reqHeight, uint64_t uiSurfaceId,
              uint64_t* cameraSurfaceId, FrameSink sink, ErrorSink onError,
              CaptureOrientation orientation = {});
+  // A UVC worker supplies its own tightly packed frames synchronously. Only
+  // the UI needs a separate producer thread in this mode.
+  bool StartExternal(int width, int height, uint64_t uiSurfaceId, FrameSink sink,
+                     ErrorSink onError, CaptureOrientation orientation);
+  void PushNv12(const uint8_t* data, size_t size);
   void Stop();
 
   int rotation() const { return rotation_; }
@@ -78,8 +83,11 @@ class OsdPipeline {
   };
   uint8_t* AddrFor(OHNativeWindowBuffer* wb, BufferHandle** hOut, bool preview = false);
   void ClearMapCache();
+  bool Initialize(int width, int height, uint64_t uiSurfaceId, FrameSink sink,
+                  ErrorSink onError, CaptureOrientation orientation);
   void Run();
   void CompositeOne();
+  void CompositeFrame(const uint8_t* camY, int camW, int camH, int camStride, int format);
   void PreviewLoop();
   bool PresentFrameToUiLocked(const std::vector<uint8_t>& frame);
   void ClearUiSurfaceLocked();

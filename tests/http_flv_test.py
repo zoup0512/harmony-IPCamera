@@ -239,6 +239,29 @@ class HttpFlv(unittest.TestCase):
         else: self.fail('stalled writer held a reader slot past its send deadline')
         self.feed(P, 900000); self.assertEqual(tag(), (9, 900))
 
+    def test_replace_source_ends_live_video_only(self):
+        self.feed(SPS + PPS, 0)
+        waiting = self.request()
+        self.await_reader()
+        mjpeg = self.request('/video').getresponse()
+        self.addCleanup(mjpeg.close)
+        self.assertEqual(mjpeg.status, 200)
+        capture = self.request('/getsnapshot')
+        for _ in range(100):
+            if self.cmd('capturing') == '1': break
+            time.sleep(.01)
+        else: self.fail('snapshot handler did not start')
+        self.assertEqual(self.cmd('disconnect'), 'ok')
+        self.feed(IDR, 1000000)
+        self.assertEqual(mjpeg.read(), b'')
+        with self.assertRaises(http.client.RemoteDisconnected): waiting.getresponse()
+        with self.assertRaises(http.client.RemoteDisconnected): capture.getresponse()
+        self.assertEqual(self.request('/serverinfo').getresponse().status, 200)
+        html = self.request('/').getresponse().read()
+        self.assertIn(b"src='/video'", html)
+        for control in (b'/light', b'/camswitch', b'/size'):
+            self.assertNotIn(control, html)
+
     def test_disconnect_and_stop_during_keyframe_wait(self):
         self.feed(SPS + PPS, 0)
         c = self.request(); self.await_reader(); c.close()

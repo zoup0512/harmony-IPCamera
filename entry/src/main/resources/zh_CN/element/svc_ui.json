@@ -25,10 +25,6 @@
       "value": "局域网服务公告与手动端口映射"
     },
     {
-      "name": "svc_ui_switch_lens",
-      "value": "切换前后摄像头"
-    },
-    {
       "name": "svc_ui_more",
       "value": "更多操作"
     },

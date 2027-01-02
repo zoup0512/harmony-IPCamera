@@ -50,6 +50,8 @@ class RtspServer {
   bool IsRunning() const { return running_.load(); }
   int BoundV4Port() const { return IsRunning() ? boundV4Port_.load() : 0; }
   int ClientCount();
+  // End existing sessions at a source boundary without closing the listeners.
+  void DisconnectVideoClients();
 
   // Exclusive admission window, independent of Start/Stop. Fails without changes
   // if another window or any unfinished TCP session exists (even before PLAY).
@@ -58,7 +60,9 @@ class RtspServer {
   bool TryBeginVideoChange();
   void EndVideoChange();
 
-  void PushH264(const uint8_t* data, size_t size, TimestampUs tsUs);
+  // Exclude standalone parameter sets and SEI buffers from picture counts.
+  enum class Picture { None, Inter, RandomAccess };
+  Picture PushH264(const uint8_t* data, size_t size, TimestampUs tsUs);
   void PushAdts(const uint8_t* data, size_t size, TimestampUs tsUs);
 
   struct VideoParams {
@@ -84,7 +88,7 @@ class RtspServer {
   void AcceptLoop();
   void AcceptOne(int listenFd);
   void CloseListeners();
-  bool TryAddSession(const std::shared_ptr<Session>& session);
+  bool TryAddSession(const std::shared_ptr<Session>& session, uint64_t generation);
   void ReapFinishedSessions();
   void Notify(RtspEvent event, int clients, const std::string& detail);
   std::string BuildSdp(bool ipv6, const std::string& localIp) const;
@@ -120,6 +124,7 @@ class RtspServer {
   RtspConfig config_{};
 
   mutable std::mutex sessionsMu_;
+  std::atomic<uint64_t> videoGeneration_{0};
   bool videoChangeInProgress_ = false;  // guarded by sessionsMu_
   std::vector<std::shared_ptr<Session>> sessions_;
 

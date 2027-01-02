@@ -29,6 +29,9 @@ import { HM_BG, HM_BRAND, HM_BRAND_TINT, HM_CARD, HM_DIVIDER, HM_FILL, HM_ICON_B
 import { OsdFontSettings } from '../components/OsdFontSettings';
 import { MicProfilePicker } from '../components/MicProfilePicker';
 import { CameraProfilePicker } from '../components/CameraProfilePicker';
+import { UsbCameraDiagnostics } from '../components/UsbCameraDiagnostics';
+import { LensPickerSheet } from '../components/LensPickerSheet';
+import { UsbLens, UsbLenses } from '../util/UsbLenses';
 
 import { MotionRecordingGate } from '../util/MotionRecordingGate';
 import { canPublish } from '../util/RtmpProfiles';
@@ -77,6 +80,7 @@ class PageRecordingControls implements RecordingControls {
 type ServicePanel = 'preview' | 'settings' | 'capture' | 'addresses' | 'share' | 'publish' | 'diagnostics';
 type PreferenceGroup = 'root' | 'camera' | 'encoder' | 'audio' | 'overlay' | 'record' | 'storage' | 'network' | 'startup';
 type ActionKind = 'normal' | 'emphasis' | 'danger';
+type UsbStage = 'idle' | 'opening' | 'preview' | 'local' | 'publishing' | 'running' | 'lost';
 
 const NO_VIEWERS: ViewerCounts = { rtsp: 0, mjpeg: 0, flv: 0, opus: 0 };
 
@@ -156,6 +160,25 @@ struct Index {
   @State captureRotation: number = -1;
   @State captureMirror: boolean = false;
   @State cameraRunning: boolean = false;
+  @State lensPickerOpen: boolean = false;
+  @State lensNotice: string = '';
+  @State usbLenses: UsbLens[] = [];
+  @State usbFound: string = '';
+  @State usbSelected: boolean = false;
+  @State usbStage: UsbStage = 'idle';
+  @State usbKey: string = '';
+  @State usbName: string = '';
+  @State usbResult: string = '';
+  @State usbIssue: string = '';
+  @State usbWidth: number = 0;
+  @State usbHeight: number = 0;
+  @State usbFps: number = 0;
+  @State usbRotation: number = 0;
+  @State usbMirror: boolean = false;
+  @State usbSizes: CameraResolution[] = [];
+  private usbCatalog: UsbLenses = new UsbLenses();
+  private usbPoll: number = -1;
+  private foundTimer: number = -1;
   @State micRunning: boolean = false;
   @State rtmpState: RtmpPhase = 'idle';
   @State rtmpStatus: string = '';
@@ -228,7 +251,8 @@ struct Index {
   @State autoRtmp: boolean = false;
   @State bootStatus: string = '';
   @State keepScreenOn: boolean = false;
-  private pageVisible: boolean = false;
+  private probeActive: boolean = false;
+  @State pageVisible: boolean = false;
   private ownedScreenWindow?: window.Window;
   @State camOnConnect: boolean = true;
   @State panel: ServicePanel = 'preview';
@@ -299,6 +323,10 @@ struct Index {
     this.facingIdx = s.facing;
     const pref = preferences.getPreferencesSync(ctx, { name: 'ipcamSettings' });
     this.deviceId = pref.getSync(`cameraDevice_${this.facingIdx}`, '') as string;
+    this.usbSelected = pref.getSync('cameraSource', 'builtin') === 'usb';
+    const usbAngle = pref.getSync('usbRotation', 0) as number;
+    this.usbRotation = [0, 90, 180, 270].includes(usbAngle) ? usbAngle : 0;
+    this.usbMirror = pref.getSync('usbMirror', false) as boolean;
     const rotation = pref.getSync('captureRotation', -1) as number;
     this.captureRotation = [-1,0,90,180,270].includes(rotation) ? rotation : -1;
     this.captureMirror = pref.getSync('captureMirror', false) as boolean;
@@ -319,6 +347,7 @@ struct Index {
     const params = router.getParams() as ServicePageParams;
     this.enteredFromSettings = params?.section === 'settings';
     this.panel = this.enteredFromSettings ? 'settings' : 'preview';
+    this.usbCatalog.start(ctx, (lenses: UsbLens[]) => this.onUsbLenses(lenses));
     this.recordVideo = pref.getSync('recordVideoMode', 0) as number;
     this.recordBitrateKbps = `${pref.getSync('recordBitrateKbps', '4000')}`;
     this.recordGopMs = `${pref.getSync('recordGopMs', '2000')}`;
@@ -353,7 +382,7 @@ struct Index {
       }
       this.clients = clients;
       if (event === RtspEvent.Connected || event === RtspEvent.Disconnected) this.refreshViewerCounts();
-      if (event === RtspEvent.Connected && this.camOnConnect && this.running &&
+      if (event === RtspEvent.Connected && this.camOnConnect && this.running && !this.usbSelected && !this.lensPickerOpen &&
           !this.cameraRunning && !this.patternRunning) {
         // Android start_camera_on_connect: first client brings the camera up
         this.requestCameraStart();
@@ -390,7 +419,7 @@ struct Index {
     const intent = this.publishIntent;
     const validTarget = canPublish(this.rtmpUrl.trim());
     if (this.autoRtsp || (this.autoRtmp && validTarget)) this.onStartServer();
-    if (!this.autoRtmp) return;
+    if (!this.autoRtmp || this.usbSelected) return;
     if (!validTarget) {
       this.reportProblem(this.msg('srv_auto_target'));
       return;
@@ -414,6 +443,8 @@ struct Index {
     // the capture session on the way in — without this restart the stream
     // and the preview stay frozen on the last frame.
     this.pageVisible = true;
+    this.usbCatalog.refresh();
+    if (this.usbPoll >= 0) this.pollUsb();
     if (this.running) this.refreshViewerCounts();
     const remoteChanged = this.syncRemoteCameraSize();
     this.startRemoteSizeTimer();
@@ -432,7 +463,7 @@ struct Index {
     if (this.coldAutoPending) {
       this.coldAutoPending = false;
       this.coldAutoStart();
-    } else if (this.cameraRunning && !remoteChanged) this.requestCameraStart(false, true);
+    } else if (this.cameraRunning && !remoteChanged && !this.usbSelected) this.requestCameraStart(false, true);
   }
 
   openRtmpAddresses(): void {
@@ -443,6 +474,13 @@ struct Index {
 
   onPageHide(): void {
     this.pageVisible = false;
+    this.dismissLensPicker();
+    this.clearUsbFound();
+    if (this.usbStage === 'opening' || this.usbStage === 'preview' || this.usbStage === 'local') this.stopUsb();
+    if (this.probeActive) {
+      this.probeActive = false;
+      this.server.stopCameraProbe();
+    }
     if (this.cameraStarting) { this.cameraGeneration++; this.cameraStarting = false; }
     if (this.micStarting) { this.micGeneration++; this.micStarting = false; }
     if (this.recordStarting) this.releaseRecording();
@@ -456,9 +494,9 @@ struct Index {
     const ctx = getContext(this) as common.UIAbilityContext;
     screenTaskQueue = screenTaskQueue.then(async () => {
       try {
-        if (this.pageVisible && this.keepScreenOn) {
+        if (this.pageVisible && (this.keepScreenOn || this.probeActive)) {
           const win = await window.getLastWindow(ctx);
-          if (!this.pageVisible || !this.keepScreenOn || win.getWindowProperties().isKeepScreenOn) return;
+          if (!this.pageVisible || !(this.keepScreenOn || this.probeActive) || win.getWindowProperties().isKeepScreenOn) return;
           await win.setWindowKeepScreenOn(true);
           this.ownedScreenWindow = win;
         } else if (this.ownedScreenWindow) {
@@ -474,6 +512,9 @@ struct Index {
 
   aboutToDisappear(): void {
     this.pageActive = false;
+    this.usbCatalog.stop();
+    this.clearUsbFound();
+    this.clearUsbTimer();
     // Retirement cancels unclaimed completions. Only an ordinary stop drains files to delivery.
     this.copyGeneration++;
     this.copyDownloads = false;
@@ -650,6 +691,10 @@ struct Index {
   }
 
   onStopServer(): void {
+    this.dismissLensPicker();
+    this.clearUsbTimer();
+    this.usbStage = 'idle';
+    this.usbKey = '';
     this.stopMotionMode('motion detection OFF (server stopped)');
     this.stopRemoteSizeTimer();
     leaseBindings.stopAll();
@@ -695,6 +740,301 @@ struct Index {
     return true;
   }
 
+  clearUsbFound(): void {
+    if (this.foundTimer >= 0) clearTimeout(this.foundTimer);
+    this.foundTimer = -1;
+    this.usbFound = '';
+  }
+
+  onUsbLenses(lenses: UsbLens[]): void {
+    if (!this.pageActive) return;
+    const added = lenses.find((v: UsbLens) => !this.usbLenses.some((old: UsbLens) => old.key === v.key));
+    this.usbLenses = lenses;
+    if (this.usbKey && !lenses.some((v: UsbLens) => v.key === this.usbKey)) {
+      this.usbLost('disconnected');
+      return;
+    }
+    if (!lenses.length) this.clearUsbFound();
+    if (added && this.panel === 'preview' && !this.lensPickerOpen && this.usbStage !== 'opening') {
+      this.clearUsbFound();
+      this.usbFound = added.name;
+      this.foundTimer = setTimeout(() => this.clearUsbFound(), 5500);
+    }
+  }
+
+  openLensPicker(): void {
+    if (this.cameraStarting || !this.pageVisible) return;
+    this.clearUsbFound();
+    this.lensNotice = '';
+    this.lensPickerOpen = true;
+    this.usbCatalog.refresh();
+    this.devices = parseCameraDevices(this.server.cameraDevices());
+  }
+
+  dismissLensPicker(): void {
+    if (!this.lensPickerOpen) return;
+    this.cameraGeneration++;
+    this.lensPickerOpen = false;
+    this.cameraStarting = false;
+    this.lensNotice = '';
+  }
+
+  // Keep the current producer live while requesting permission. A late grant
+  // cannot reopen a dismissed sheet, an old attachment or a busy camera.
+  prepareLensChange(proceed: () => void): void {
+    if (!this.pageVisible || this.cameraStarting) return;
+    if (this.recordStarting || this.rtmpState !== 'idle' || this.dualLayout || this.patternRunning) {
+      this.lensNotice = this.msg(this.dualLayout ? 'lens_single_first' :
+        this.patternRunning ? 'lens_pattern_first' : this.rtmpState !== 'idle' ? 'lens_stop_rtmp' : 'srv_camera_busy');
+      return;
+    }
+    if (this.running) {
+      const counts = this.refreshViewerCounts();
+      if (counts.rtsp + counts.flv + counts.mjpeg > 0) {
+        this.lensNotice = this.msg('lens_viewers_busy');
+        return;
+      }
+    }
+    if (!this.motionEnabled && !this.recording) { proceed(); return; }
+    const generation = this.cameraGeneration;
+    const motion = this.motionEnabled;
+    this.getUIContext().showAlertDialog({
+      title: motion ? $r('app.string.lens_motion_title') : $r('app.string.lens_record_title'),
+      message: motion ? $r('app.string.lens_motion_stop') : $r('app.string.lens_record_stop'),
+      primaryButton: { value: $r('app.string.srv_cancel'), action: () => {} },
+      secondaryButton: { value: motion ? $r('app.string.srv_motion_stop') : $r('app.string.lens_save_stop'),
+        action: () => {
+          if (!this.pageVisible || generation !== this.cameraGeneration || !this.lensPickerOpen) return;
+          if (motion) this.stopMotionMode(this.msg('srv_motion_stop'));
+          else if (this.recording) {
+            const saved = this.releaseRecording();
+            this.recording = false;
+            this.stopManualRecordTimer();
+            if (!saved) { this.lensNotice = this.msg('srv_record_interrupted'); return; }
+          }
+          if (!this.cameraChangeBusy() && !this.motionEnabled) proceed();
+        } }
+    });
+  }
+
+  pickBuiltin(device: CameraDeviceOption): void {
+    if (!this.usbSelected && device.front === (this.facingIdx === 1) &&
+        (!device.id || device.id === (this.activeDeviceId || this.deviceId))) {
+      this.dismissLensPicker();
+      return;
+    }
+    this.prepareLensChange(() => {
+      if (!this.usbSelected) {
+        this.dismissLensPicker();
+        if (device.id) this.selectDevice(device);
+        else this.selectFacing(device.front ? 1 : 0);
+        return;
+      }
+      const useBuiltin = () => {
+        if (!this.lensPickerOpen || !this.pageVisible || this.cameraChangeBusy() || this.motionEnabled) return;
+        this.dismissLensPicker();
+        this.stopUsb();
+        this.usbSelected = false;
+        this.usbSizes = [];
+        this.saveSetting('cameraSource', 'builtin');
+        if (device.id) this.selectDevice(device);
+        else this.selectFacing(device.front ? 1 : 0);
+        this.updateCameraLabel();
+        this.serviceNotice = '';
+        this.openPanel('preview');
+        if (this.running) this.requestCameraStart();
+      };
+      if (!this.running) { useBuiltin(); return; }
+      this.getUIContext().showAlertDialog({ title: device.front ? $r('app.string.srv_front') : $r('app.string.srv_rear'),
+        message: $r('app.string.lens_share_hint'),
+        primaryButton: { value: $r('app.string.srv_cancel'), action: () => {} },
+        secondaryButton: { value: $r('app.string.lens_share'), action: useBuiltin } });
+    });
+  }
+
+  pickUsb(lens: UsbLens): void {
+    if (this.usbKey === lens.key) { this.dismissLensPicker(); return; }
+    this.prepareLensChange(() => this.requestUsbPreview(lens));
+  }
+
+  async requestUsbPreview(lens: UsbLens, size?: CameraResolution, angle: number = this.usbRotation,
+    mirror: boolean = this.usbMirror): Promise<void> {
+    if (!this.pageVisible || this.cameraStarting || !this.usbCatalog.current(lens.key)) return;
+    const generation = ++this.cameraGeneration;
+    this.lensNotice = '';
+    this.cameraStarting = true;
+    try {
+      const allowed = lens.cameraId ? await this.requestCapturePermission('ohos.permission.CAMERA') :
+        await this.usbCatalog.authorize(lens);
+      if (generation !== this.cameraGeneration || !this.pageVisible || !this.pageActive) return;
+      if (!allowed) { this.lensNotice = this.msg(lens.cameraId ? 'srv_camera_perm' : 'uvc_denied'); return; }
+      if (!this.usbCatalog.current(lens.key)) { this.lensNotice = this.msg('usb_probe_changed'); return; }
+      if (this.cameraChangeBusy() || this.motionEnabled || this.patternRunning) {
+        this.lensNotice = this.msg('srv_camera_busy');
+        return;
+      }
+      const start = (fd: number, raw: Uint8Array): boolean => {
+        const sizes = parseCameraResolutions(lens.cameraId ? this.server.usbCameraResolutions(lens.cameraId) :
+          this.server.usbLiveSizes(raw));
+        if (!sizes.length) { this.lensNotice = this.msg('srv_no_sizes'); return false; }
+        const pref = preferences.getPreferencesSync(getContext(this), { name: 'ipcamSettings' });
+        const saved = (pref.getSync('usbResolution', '') as string).split('x');
+        const preferred = sizes.find((s: CameraResolution) => s.width === Number(saved[0]) && s.height === Number(saved[1]));
+        const mode = size ?? preferred ?? selectCameraResolution(sizes, lens.cameraId ? 1280 : 640, lens.cameraId ? 720 : 480);
+        if (!mode || !sizes.some((s: CameraResolution) => s.width === mode.width && s.height === mode.height)) {
+          this.lensNotice = this.msg('usb_probe_changed');
+          return false;
+        }
+        if (this.running) {
+          const clients = this.refreshViewerCounts();
+          if (clients.rtsp + clients.flv + clients.mjpeg > 0) {
+            this.lensNotice = this.msg('lens_viewers_busy');
+            return false;
+          }
+        }
+        if (this.cameraRunning || this.usbPoll >= 0) {
+          this.clearUsbTimer();
+          this.server.stopCamera();
+          this.markLocalCameraBoundary();
+          this.cameraRunning = false;
+          this.activeDeviceId = '';
+        }
+        this.usbSelected = true;
+        this.usbKey = '';
+        this.usbStage = 'idle';
+        this.saveSetting('cameraSource', 'usb');
+        this.server.setOsdDeviceName(lens.name);
+        if (!this.server.startUsbLive(fd, raw, lens.cameraId, mode.width, mode.height, angle, mirror)) return false;
+        this.usbKey = lens.key;
+        this.usbName = lens.name;
+        this.usbSizes = sizes;
+        this.usbRotation = angle;
+        this.usbMirror = mirror;
+        this.usbStage = 'opening';
+        this.usbFps = 0;
+        this.usbResult = '';
+        this.serviceNotice = '';
+        this.clearUsbFound();
+        this.lensPickerOpen = false;
+        this.openPanel('preview');
+        this.usbPoll = setInterval(() => this.pollUsb(), 350);
+        return true;
+      };
+      const started = lens.cameraId ? start(-1, new Uint8Array(0)) : this.usbCatalog.open(lens, start);
+      if (!started && !this.lensNotice) this.lensNotice = this.msg('uvc_open_failed');
+    } catch (_) {
+      if (generation === this.cameraGeneration) this.lensNotice = this.msg('uvc_open_failed');
+    } finally {
+      if (generation === this.cameraGeneration && this.usbStage !== 'opening') {
+        this.cameraStarting = false;
+        if (!this.lensPickerOpen && this.lensNotice) this.reportProblem(this.lensNotice);
+      }
+    }
+  }
+
+  pollUsb(): void {
+    if (this.usbPoll < 0 || !this.pageActive) return;
+    const state = this.server.usbLiveStatus();
+    if (state.phase === 'failed' || state.phase === 'idle') {
+      this.usbLost(state.error || 'disconnected');
+      return;
+    }
+    if (state.phase === 'starting') return;
+    this.usbWidth = state.width;
+    this.usbHeight = state.height;
+    this.usbFps = state.fps;
+    if (this.usbStage === 'opening' && state.phase === 'preview') {
+      this.cameraStarting = false;
+      this.usbStage = 'preview';
+    } else if (this.usbStage === 'publishing' && state.phase === 'running') {
+      this.cameraStarting = false;
+      this.cameraRunning = true;
+      this.usbStage = 'running';
+      this.appendLog(`${this.usbName} · H.264 · ${state.encodedWidth}×${state.encodedHeight}`);
+    }
+  }
+
+  acceptUsb(): void {
+    if (this.usbStage !== 'preview' && this.usbStage !== 'local') return;
+    if (!this.pageVisible || !this.usbCatalog.current(this.usbKey)) { this.usbLost('disconnected'); return; }
+    if (this.running) {
+      if (!this.server.publishUsbLive()) { this.usbLost('publish'); return; }
+      this.cameraStarting = true;
+      this.usbStage = 'publishing';
+    } else {
+      this.usbStage = 'local';
+    }
+    this.saveSetting('usbResolution', `${this.usbWidth}x${this.usbHeight}`);
+    this.saveSetting('usbRotation', this.usbRotation);
+    this.saveSetting('usbMirror', this.usbMirror);
+  }
+
+  clearUsbTimer(): void {
+    if (this.usbPoll >= 0) clearInterval(this.usbPoll);
+    this.usbPoll = -1;
+  }
+
+  stopUsb(): void {
+    this.cameraGeneration++;
+    this.clearUsbTimer();
+    this.server.stopCamera();
+    this.markLocalCameraBoundary();
+    this.usbStage = 'idle';
+    this.usbKey = '';
+    this.cameraStarting = false;
+    this.cameraRunning = false;
+    this.activeDeviceId = '';
+  }
+
+  usbLost(reason: string): void {
+    if (this.usbPoll < 0) return;
+    this.clearUsbTimer();
+    this.onStopRtmp();
+    const writing = this.recording || this.motionRecording;
+    const saved = this.releaseRecording();
+    this.recording = false;
+    this.motionRecording = false;
+    this.motionRecordPath = '';
+    this.stopManualRecordTimer();
+    this.stopMotionMode(this.msg('srv_motion_stop'));
+    this.stopUsb();
+    this.lensPickerOpen = false;
+    this.usbStage = 'lost';
+    this.usbIssue = this.msg(reason.includes('disconnected') || reason.includes('(19)') ? 'lens_lost' : 'lens_stalled');
+    this.usbResult = writing ? this.msg(saved ? 'lens_saved' : 'srv_record_interrupted') : '';
+    this.serviceNotice = '';
+    this.openPanel('preview');
+    this.appendLog(`USB · ${reason}`);
+  }
+
+  editUsb(size: CameraResolution, rotation: number, mirror: boolean): void {
+    const current = this.usbLenses.find((l: UsbLens) => l.key === this.usbKey);
+    if (!current || this.cameraStarting || this.rejectBusyCameraChange()) return;
+    if (this.motionEnabled) { this.reportProblem(this.msg('srv_camera_busy')); return; }
+    if (size.width === this.usbWidth && size.height === this.usbHeight &&
+      rotation === this.usbRotation && mirror === this.usbMirror) return;
+    this.requestUsbPreview(current, size, rotation, mirror);
+  }
+
+  usbSizeLabels(): string[] {
+    return this.usbSizes.map((s: CameraResolution) => `${s.width} × ${s.height}`);
+  }
+
+  usbSizeIndex(): number {
+    return Math.max(0, this.usbSizes.findIndex((s: CameraResolution) =>
+      s.width === this.usbWidth && s.height === this.usbHeight));
+  }
+
+  usbInfo(): string {
+    const fps = this.usbFps > 0 ? ` · ${this.usbFps.toFixed(1)} fps` : '';
+    return `${this.usbWidth} × ${this.usbHeight}${fps}`;
+  }
+
+  refreshLenses(): void {
+    this.usbCatalog.refresh();
+    this.lensNotice = this.usbLenses.length ? '' : this.msg('lens_no_usb');
+  }
+
   // Per-keystroke field validation: show a notice while invalid, clear it once fixed. No log spam.
   fieldNotice(valid: boolean, key: string): void {
     const message = this.msg(key);
@@ -724,6 +1064,10 @@ struct Index {
 
   async requestCameraStart(armMotion: boolean = false, resume: boolean = false,
     apply?: () => void, save?: () => void): Promise<void> {
+    if (this.usbSelected) {
+      if (!resume && !this.cameraStarting && this.pageVisible) this.openLensPicker();
+      return;
+    }
     if (!this.running || !this.pageActive || !this.pageVisible || this.cameraStarting) return;
     if (this.cameraChangeBusy() || this.motionEnabled) {
       if (!resume) this.reportProblem(this.msg('srv_camera_busy'));
@@ -788,7 +1132,7 @@ struct Index {
   }
 
   syncRemoteCameraSize(force: boolean = false): boolean {
-    if (!this.pageActive || !this.running || this.cameraStarting) return false;
+    if (!this.pageActive || !this.running || this.cameraStarting || this.usbSelected) return false;
     const state = this.server.cameraRemoteSizeState();
     if (!state || state.generation < this.remoteSizeGeneration ||
       (!force && state.generation === this.remoteSizeGeneration)) return false;
@@ -851,6 +1195,7 @@ struct Index {
   }
 
   refreshCameraSizesIfGranted(): void {
+    if (this.usbSelected) return;
     if (this.cameraRunning) return; // Keep the active capture selection when opening settings.
     try {
       const ctx = getContext(this) as common.UIAbilityContext;
@@ -1036,6 +1381,11 @@ struct Index {
 
   onStopCamera(): void {
     if (this.rejectBusyCameraChange()) return;
+    if (this.usbSelected) {
+      this.stopMotionMode('motion detection OFF (USB stopped)');
+      this.stopUsb();
+      return;
+    }
     this.cameraGeneration++;
     this.cameraStarting = false;
     this.stopMotionMode('motion detection OFF (camera stopped)');
@@ -1151,6 +1501,10 @@ struct Index {
 
   syncRecordingState(): void {
     if ((!this.recording && !this.motionRecording) || this.server.isRecording()) return;
+    if (this.usbStage === 'running' && this.server.usbLiveStatus().phase === 'failed') {
+      this.pollUsb();
+      return;
+    }
     // A delayed failure event from a previous file must never stop a newer writer.
     this.releaseRecording();
     this.motionRecording = false;
@@ -1344,6 +1698,10 @@ struct Index {
   }
 
   onToggleMotion(): void {
+    if (this.usbSelected && !this.cameraRunning && !this.motionEnabled) {
+      this.reportProblem(this.msg('srv_video_required'));
+      return;
+    }
     if (this.motionEnabled) {
       this.stopMotionMode('motion detection OFF');
       return;
@@ -1490,6 +1848,10 @@ struct Index {
 
   onStartPattern(): void {
     if (this.rejectBusyCameraChange()) return;
+    if (this.usbSelected) {
+      if (this.motionEnabled) { this.reportProblem(this.msg('srv_camera_busy')); return; }
+      this.stopUsb();
+    }
     if (!this.running) {
       this.appendLog('start the server first');
       return;
@@ -1596,7 +1958,7 @@ struct Index {
     } else {
       this.stopGpsTimer();
     }
-    if (needCameraRestart && this.cameraRunning) {
+    if (needCameraRestart && this.cameraRunning && !this.usbSelected) {
       // enabling/disabling switches the camera between the direct encoder
       // surface and the GL interception pipeline
       this.requestCameraStart();
@@ -1763,7 +2125,7 @@ RTSP: ${counts.rtsp}`,
   }
 
   torchAvailable(): boolean {
-    return this.running && this.cameraRunning && !this.cameraStarting && !this.patternRunning && this.dualLayout === 0;
+    return !this.usbSelected && this.running && this.cameraRunning && !this.cameraStarting && !this.patternRunning && this.dualLayout === 0;
   }
 
   togglePreviewTorch(): void {
@@ -1788,6 +2150,12 @@ RTSP: ${counts.rtsp}`,
   }
 
   onBackPress(): boolean {
+    if (this.lensPickerOpen) { this.dismissLensPicker(); return true; }
+    if (this.usbStage === 'opening' || this.usbStage === 'preview' || this.usbStage === 'publishing') {
+      this.stopUsb();
+      this.openLensPicker();
+      return true;
+    }
     if (this.overflowOpen) { this.overflowOpen = false; return true; }
     if (this.panel === 'settings' && this.settingsGroup !== 'root') {
       this.settingsGroup = 'root'; return true;
@@ -1902,10 +2270,12 @@ RTSP: ${counts.rtsp}`,
       Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.SpaceBetween }) {
         this.tile($r('sys.symbol.camera'), $r('app.string.svc_ui_tile_camera'),
           () => this.cameraStarting ? $r('app.string.srv_camera_starting') :
-            (this.cameraRunning ? $r('app.string.svc_ui_on') : $r('app.string.svc_ui_off')),
-          () => this.cameraStarting ? $r('app.string.srv_camera_starting') : (this.cameraRunning ? $r('app.string.srv_camera_stop') : $r('app.string.srv_camera_start')),
-          () => this.cameraRunning, () => this.running && !this.cameraStarting, () => {
-            if (this.cameraRunning) this.onStopCamera(); else this.requestCameraStart();
+            (this.cameraRunning || this.usbStage === 'local' ? $r('app.string.svc_ui_on') : $r('app.string.svc_ui_off')),
+          () => this.cameraStarting ? $r('app.string.srv_camera_starting') :
+            (this.cameraRunning || this.usbStage === 'local' ? $r('app.string.srv_camera_stop') : $r('app.string.srv_camera_start')),
+          () => this.cameraRunning || this.usbStage === 'local',
+          () => (this.running || this.usbSelected) && !this.cameraStarting, () => {
+            if (this.cameraRunning || this.usbStage === 'local') this.onStopCamera(); else this.requestCameraStart();
           })
         this.tile($r('sys.symbol.mic'), $r('app.string.svc_ui_tile_mic'),
           () => this.micStarting ? $r('app.string.srv_mic_starting') :
@@ -1924,9 +2294,9 @@ RTSP: ${counts.rtsp}`,
           () => this.motionRecording ? $r('app.string.srv_motion_recording') :
             (this.motionEnabled ? $r('app.string.srv_motion_active') : $r('app.string.svc_ui_off')),
           () => this.motionEnabled ? $r('app.string.srv_motion_stop') : $r('app.string.srv_motion_start'),
-          () => this.motionEnabled, () => !this.cameraStarting, () => this.onToggleMotion())
+          () => this.motionEnabled, () => !this.cameraStarting && (!this.usbSelected || this.cameraRunning), () => this.onToggleMotion())
         this.tile($r('sys.symbol.camera_aperture'), $r('app.string.srv_snapshot'), () => 'BMP',
-          () => $r('app.string.srv_snapshot'), () => false, () => this.running, () => this.onSnapshot())
+          () => $r('app.string.srv_snapshot'), () => false, () => this.running && this.videoSourceReady(), () => this.onSnapshot())
       }.width('100%').margin({ top: 12 })
     }.width('100%')
   }
@@ -2014,6 +2384,17 @@ RTSP: ${counts.rtsp}`,
   @Builder
   diagnosticsPanel() {
     Column() {
+      HmGroupTitle($r('app.string.usb_probe_title'))
+      if (this.pageVisible && !this.running && !this.httpRunning && !this.cameraStarting && !this.usbKey) {
+        UsbCameraDiagnostics({ server: this.server,
+          onActiveChange: (active: boolean) => {
+            this.probeActive = active;
+            this.updateKeepScreenOn();
+          },
+          requestCameraPermission: () => this.requestCapturePermission('ohos.permission.CAMERA') })
+      } else {
+        HmFootnote($r('app.string.usb_probe_stop_service'))
+      }
       Column() {
         this.action(() => this.patternRunning ? $r('app.string.srv_pattern_stop') : $r('app.string.srv_pattern_start'),
           () => this.running && !this.cameraStarting, () => {
@@ -2078,7 +2459,7 @@ RTSP: ${counts.rtsp}`,
     Column() {
       this.preference($r('sys.symbol.camera'), $r('app.string.svc_ui_camera'), $r('app.string.svc_ui_camera_hint'),
         () => this.openPreference('camera'))
-      this.preference($r('sys.symbol.slider_horizontal_2'), $r('app.string.svc_ui_encoder'), CODECS[this.codecIdx],
+      this.preference($r('sys.symbol.slider_horizontal_2'), $r('app.string.svc_ui_encoder'), this.usbSelected ? 'H.264' : CODECS[this.codecIdx],
         () => this.openPreference('encoder'))
       this.preference($r('sys.symbol.textformat'), $r('app.string.srv_overlay'), $r('app.string.svc_ui_overlay_hint'),
         () => this.openPreference('overlay'))
@@ -2113,15 +2494,23 @@ RTSP: ${counts.rtsp}`,
   }
 
   @Builder
-  videoSettings() {
-    Column() {
-      Column() {
-        this.choice($r('app.string.srv_facing'), FACING, () => this.facingIdx, (idx: number) => this.selectFacing(idx))
+  usbSettings() {
+    if (this.usbKey && this.usbSizes.length) {
+      this.choice($r('app.string.cap_size'), this.usbSizeLabels(), () => this.usbSizeIndex(),
+        (idx: number) => this.editUsb(this.usbSizes[idx], this.usbRotation, this.usbMirror))
+      this.choice($r('app.string.srv_rotation'), ['0°', '90°', '180°', '270°'], () => this.usbRotation / 90,
+        (idx: number) => this.editUsb(this.usbSizes[this.usbSizeIndex()], idx * 90, this.usbMirror))
+      this.toggle($r('app.string.srv_mirror'), () => this.usbMirror,
+        (on: boolean) => this.editUsb(this.usbSizes[this.usbSizeIndex()], this.usbRotation, on), false)
+    }
+  }
+
+  @Builder
+  builtinSettings() {
         CameraProfilePicker({ resolutions: this.resolutions, selectedWidth: this.cameraWidth,
           selectedHeight: this.cameraHeight, cameraRunning: this.cameraRunning, fpsInfo: this.fpsInfo,
           onResolution: (size: CameraResolution) => this.selectResolution(size),
-          onCaptureFps: (range: CaptureFpsRange) => this.selectCaptureFps(range), devices: this.devices,
-          deviceId: this.deviceId, focusInfo: this.focusInfo, onDevice: (v: CameraDeviceOption) => this.selectDevice(v),
+          onCaptureFps: (range: CaptureFpsRange) => this.selectCaptureFps(range), focusInfo: this.focusInfo,
           onFocusMode: (v: number) => this.setFocusMode(v), onFocusCenter: () => this.focusCenter() })
         if (this.captureFpsRejected) {
           HmFootnote($r('app.string.srv_fps_failed'))
@@ -2138,8 +2527,28 @@ RTSP: ${counts.rtsp}`,
         this.toggle($r('app.string.srv_mirror'), () => this.captureMirror, (on: boolean) => {
           this.captureMirror = on; this.saveSetting('captureMirror', on);
         }, false)
+  }
+
+  @Builder
+  videoSettings() {
+    Column() {
+      Column() {
+        this.preference($r('sys.symbol.camera'), $r('app.string.cap_lens'),
+          this.usbSelected ? (this.usbKey ? this.usbName : $r('app.string.lens_picker_usb')) : FACING[this.facingIdx],
+          () => this.openLensPicker())
+        if (this.usbSelected) { this.usbSettings() } else { this.builtinSettings() }
       }.attributeModifier(hmCard).margin({ top: 8 })
-      HmFootnote($r('app.string.srv_orientation_hint'))
+      if (this.usbSelected) {
+        if (this.usbKey) {
+          HmFootnote($r('app.string.lens_settings_hint', this.usbInfo()))
+        }
+        Column() {
+          this.preference($r('sys.symbol.doc_plaintext'), $r('app.string.usb_probe_title'), '',
+            () => this.openPanel('diagnostics'), false)
+        }.attributeModifier(hmCard).margin({ top: 12 })
+      } else {
+        HmFootnote($r('app.string.srv_orientation_hint'))
+      }
     }.width('100%').enabled(!this.cameraStarting)
   }
 
@@ -2377,21 +2786,130 @@ RTSP: ${counts.rtsp}`,
   }
 
   @Builder
-  previewChrome() {
+  usbPreview() {
     Column() {
       Row({ space: 8 }) {
+        SymbolGlyph($r('sys.symbol.video')).fontSize(18).fontColor([INK])
+        Text(this.usbStage === 'publishing' ? $r('app.string.lens_picker_usb') : $r('app.string.lens_private'))
+          .fontColor(INK).fontSize(14).fontWeight(FontWeight.Medium)
+      }.borderRadius(20).backgroundColor(SCRIM).padding({ left: 14, right: 14, top: 8, bottom: 8 })
+        .margin({ top: 16 })
+      Blank().layoutWeight(1)
+      if (this.usbStage !== 'preview') {
+        LoadingProgress().width(42).height(42).color(INK)
+        Text(this.usbStage === 'publishing' ? $r('app.string.lens_publishing') : $r('app.string.lens_opening'))
+          .fontSize(16).fontColor(INK).padding(10).borderRadius(16).backgroundColor(SCRIM)
+        Blank().layoutWeight(1)
+      }
+      Column({ space: 12 }) {
+        Row({ space: 12 }) {
+          Text(this.usbName).fontSize(17).fontWeight(FontWeight.Medium).fontColor(HM_TEXT)
+            .layoutWeight(1).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+          if (this.usbStage === 'preview') {
+            Text(this.usbInfo()).fontSize(13).fontColor(HM_TEXT_SECONDARY)
+          }
+        }.width('100%')
+        if (this.usbStage === 'preview') {
+          Text(this.running ? $r('app.string.lens_share_hint') : $r('app.string.lens_local_hint'))
+            .fontSize(14).fontColor(HM_TEXT_SECONDARY).width('100%')
+        }
+        Row({ space: 12 }) {
+          Button($r('app.string.srv_cancel')).attributeModifier(hmSecondaryButton).layoutWeight(1)
+            .id('cancelUsbPreview').onClick(() => { this.stopUsb(); this.openLensPicker(); })
+          if (this.usbStage === 'preview') {
+            Button(this.running ? $r('app.string.lens_share') : $r('app.string.lens_use'))
+              .id('acceptUsbPreview').attributeModifier(hmPrimaryButton).layoutWeight(1.7)
+              .onClick(() => this.acceptUsb())
+          }
+        }.width('100%')
+      }.padding({ top: 20, bottom: 24, left: 16, right: 16 }).width('100%').constraintSize({ maxWidth: 560 })
+        .borderRadius({ topLeft: 24, topRight: 24 }).backgroundColor(HM_BG)
+    }.width('100%').height('100%').backgroundColor(this.usbStage === 'opening' ? Color.Black : Color.Transparent)
+  }
+
+  @Builder
+  usbLostPanel() {
+    Column({ space: 10 }) {
+      Stack() {
+        SymbolGlyph($r('sys.symbol.exclamationmark_circle')).fontSize(28).fontColor([ARMED])
+      }.width(56).height(56).borderRadius(28).backgroundColor('#33FFB020')
+      Text(this.usbIssue).fontSize(20).fontWeight(FontWeight.Medium).fontColor(INK)
+      if (this.usbResult) { Text(this.usbResult).fontSize(14).fontColor(MUTED).textAlign(TextAlign.Center) }
+      Button($r('app.string.lens_rescan')).attributeModifier(hmPrimaryButton).id('rescanUsb')
+        .onClick(() => { this.openLensPicker(); this.refreshLenses(); })
+      Button($r('app.string.lens_other')).fontColor('#91BCFF').fontSize(15)
+        .backgroundColor(Color.Transparent).onClick(() => this.openLensPicker())
+    }.width('100%').padding(12)
+  }
+
+  @Builder
+  sourceStatus() {
+    if (this.usbFound !== '') {
+      Button({ type: ButtonType.Normal }) {
+        Row({ space: 12 }) {
+          SymbolGlyph($r('sys.symbol.video')).fontSize(22).fontColor([INK])
+          Column({ space: 2 }) {
+            Text($r('app.string.lens_found')).fontSize(15).fontWeight(FontWeight.Medium).fontColor(INK)
+            Text(this.usbFound).fontSize(13).fontColor(MUTED).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+          Text($r('app.string.lens_view')).fontSize(14).fontColor('#91BCFF')
+          SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(14).fontColor([INK])
+        }.width('100%').padding(14)
+      }.width('92%').constraintSize({ maxWidth: 520 }).height('auto').padding(0).borderRadius(18)
+        .backgroundColor('#F01D2026').margin({ bottom: 10 }).id('usbFound').onClick(() => this.openLensPicker())
+    }
+    if (this.cameraRunning || this.usbStage === 'local') {
+      Row({ space: 10 }) {
+        Button({ type: ButtonType.Capsule }) {
+          Row({ space: 6 }) {
+            Text(this.usbSelected ? this.usbInfo() : `${this.cameraWidth} × ${this.cameraHeight}`)
+              .fontSize(13).fontColor(INK)
+            SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(12).fontColor([MUTED])
+          }.padding({ left: 12, right: 12 })
+        }.height(40).padding(0).backgroundColor(SCRIM).id('activeLensSettings').onClick(() => this.openPreference('camera'))
+        Blank().layoutWeight(1)
+        if (this.usbStage === 'local') {
+          Button($r('app.string.srv_camera_stop')).height(40).fontSize(14).fontColor(INK)
+            .backgroundColor(SCRIM).onClick(() => this.stopUsb())
+        } else if (!this.motionEnabled) {
+          Button({ type: ButtonType.Circle }) {
+            Stack() {
+              Row().width(16).height(16).borderRadius(this.recording ? 3 : 8).backgroundColor(LIVE)
+            }.width(32).height(32).borderWidth(2).borderColor(INK).borderRadius(16)
+          }.width(44).height(44).backgroundColor(SCRIM).padding(0).id('previewRecord')
+            .accessibilityText(this.recording ? $r('app.string.srv_record_stop') : $r('app.string.srv_record_start'))
+            .enabled(!this.cameraStarting).onClick(() => this.onToggleRecord())
+        }
+      }.width('100%').constraintSize({ maxWidth: 560 }).padding({ left: 16, right: 16, bottom: 8 })
+    }
+  }
+
+  @Builder
+  previewChrome() {
+    Column() {
+      Row({ space: 5 }) {
         this.mediaButton($r('sys.symbol.arrow_left'), $r('app.string.svc_ui_back'),
           () => { if (!this.onBackPress()) router.back(); })
+        Button({ type: ButtonType.Capsule }) {
+          Row({ space: 5 }) {
+            Image($r('app.media.svc_ui_switch_webcam')).width(19).height(19).objectFit(ImageFit.Contain).accessibilityLevel('no')
+            Text(this.usbSelected ? 'USB' : FACING[this.facingIdx]).fontSize(14).fontColor(INK)
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1).textAlign(TextAlign.Center)
+            SymbolGlyph($r('sys.symbol.chevron_down')).fontSize(12).fontColor([INK])
+          }.width('100%').padding({ left: 9, right: 9 })
+        }.height(40).width(this.usbSelected ? 108 : 96).flexShrink(1).id('lensPicker')
+          .padding(0).backgroundColor(CONTROL).enabled(!this.cameraStarting)
+          .accessibilityText($r('app.string.lens_picker_title')).onClick(() => this.openLensPicker())
         Blank().layoutWeight(1)
-        this.toolIcon($r('app.media.svc_ui_switch_webcam'), () => $r('app.string.svc_ui_switch_lens'),
-          () => this.selectFacing(1 - this.facingIdx), () => !this.cameraStarting && this.dualLayout === 0)
         this.toolIcon($r('app.media.svc_ui_motion_detection'), () => this.motionEnabled ? $r('app.string.srv_motion_stop') : $r('app.string.srv_motion_start'),
-          () => this.onToggleMotion(), () => !this.cameraStarting, () => this.motionEnabled)
-        this.toolIcon($r('app.media.svc_ui_flash_on'), () => $r('app.string.svc_ui_torch'),
-          () => this.togglePreviewTorch(), () => this.torchAvailable())
+          () => this.onToggleMotion(), () => !this.cameraStarting && (!this.usbSelected || this.cameraRunning), () => this.motionEnabled)
+        if (!this.usbSelected) {
+          this.toolIcon($r('app.media.svc_ui_flash_on'), () => $r('app.string.svc_ui_torch'),
+            () => this.togglePreviewTorch(), () => this.torchAvailable())
+        }
         this.toolIcon($r('app.media.svc_ui_imagesize'), () => $r('app.string.svc_ui_size_fps'), () => this.openPreference('camera'))
         this.mediaButton($r('sys.symbol.dot_grid_2x2'), $r('app.string.svc_ui_more'), () => { this.overflowOpen = true; })
-      }.width('100%').padding({ left: 16, right: 16, top: 8, bottom: 16 })
+      }.width('100%').padding({ left: 10, right: 10, top: 8, bottom: 16 })
         .linearGradient({ angle: 180, colors: [['#99000000', 0], ['#00000000', 1]] })
       if (this.motionEnabled || this.recording) {
         Row({ space: 6 }) {
@@ -2402,7 +2920,13 @@ RTSP: ${counts.rtsp}`,
           .borderRadius(14).backgroundColor(SCRIM)
       }
       Column({ space: 12 }) {
-        if (!this.cameraRunning) {
+        if (this.usbStage === 'lost') {
+          this.usbLostPanel()
+        } else if (this.usbSelected && this.usbStage === 'idle' && !this.patternRunning) {
+          SymbolGlyph($r('sys.symbol.video')).fontSize(34).fontColor([MUTED]).accessibilityLevel('no')
+          Text($r('app.string.lens_waiting')).fontSize(16).fontColor(INK)
+          Button($r('app.string.lens_picker_title')).attributeModifier(hmPrimaryButton).onClick(() => this.openLensPicker())
+        } else if (!this.cameraRunning && this.usbStage !== 'local') {
           Stack() {
             SymbolGlyph(this.patternRunning ? $r('sys.symbol.rectangle_split_2x1') : $r('sys.symbol.camera_slash'))
               .fontSize(28).fontColor([MUTED]).accessibilityLevel('no')
@@ -2417,19 +2941,29 @@ RTSP: ${counts.rtsp}`,
           }
         }
       }.layoutWeight(1).width('100%').justifyContent(FlexAlign.Center).clip(true)
+      this.sourceStatus()
       Scroll() {
         Column({ space: 14 }) {
           Row({ space: 12 }) {
             Circle().width(10).height(10).fill(this.running ? ONLINE : MUTED)
             Column({ space: 2 }) {
               Text($r('app.string.srv_title')).fontSize(16).fontWeight(FontWeight.Medium).fontColor(INK)
-              Text(this.running ? $r('app.string.srv_rtsp_active') : $r('app.string.srv_rtsp_idle'))
+              Text(this.usbStage === 'local' ? $r('app.string.lens_private') :
+                this.running && this.usbStage === 'lost' ? $r('app.string.lens_waiting_service') :
+                this.running ? $r('app.string.srv_rtsp_active') : $r('app.string.srv_rtsp_idle'))
                 .fontSize(12).fontColor(MUTED)
             }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-            Button(this.running ? $r('app.string.srv_stop') : $r('app.string.srv_start'), { type: ButtonType.Capsule })
+            Button(this.usbStage === 'local' ? $r('app.string.lens_start_share') :
+              this.running ? $r('app.string.srv_stop') : $r('app.string.srv_start'), { type: ButtonType.Capsule })
               .height(36).padding({ left: 16, right: 16 }).fontSize(14).fontWeight(FontWeight.Medium)
               .fontColor(INK).backgroundColor(this.running ? CONTROL : BRAND)
-              .onClick(() => { if (this.running) this.onStopServer(); else this.onStartServer(); })
+              .id('toggleLocalService').onClick(() => {
+                if (this.usbStage === 'local') {
+                  if (!this.running) this.onStartServer();
+                  if (this.running) this.acceptUsb();
+                } else if (this.running) this.onStopServer();
+                else this.onStartServer();
+              })
           }.width('100%')
           Button({ type: ButtonType.Normal }) {
             Row({ space: 10 }) {
@@ -2464,8 +2998,9 @@ RTSP: ${counts.rtsp}`,
         }.width('100%').padding({ left: 16, right: 16, top: 16, bottom: 12 })
       }.width('100%').constraintSize({ maxWidth: 560, maxHeight: '55%' }).scrollBar(BarState.Off)
         .backgroundColor(SCRIM).borderRadius({ topLeft: 24, topRight: 24 })
-    }.width('100%').height('100%').backgroundColor(this.cameraRunning ? Color.Transparent : '#000000').enabled(!this.overflowOpen)
-      .accessibilityLevel(this.overflowOpen ? 'no-hide-descendants' : 'auto')
+    }.width('100%').height('100%').backgroundColor(this.cameraRunning || this.usbStage === 'local' ? Color.Transparent : '#000000')
+      .enabled(!this.overflowOpen && !this.lensPickerOpen)
+      .accessibilityLevel(this.overflowOpen || this.lensPickerOpen ? 'no-hide-descendants' : 'auto')
   }
 
   @Builder
@@ -2527,6 +3062,7 @@ RTSP: ${counts.rtsp}`,
           else if (this.panel === 'publish') { this.publishPanel() }
           else if (this.panel === 'diagnostics') { this.diagnosticsPanel() }
           else if (this.settingsGroup === 'camera') { this.videoSettings() }
+          else if (this.settingsGroup === 'encoder' && this.usbSelected) { HmFootnote($r('app.string.lens_avc')) }
           else if (this.settingsGroup === 'encoder') { this.encoderSettings() }
           else if (this.settingsGroup === 'overlay') { this.overlaySettings() }
           else if (this.settingsGroup === 'network') { this.networkSettings() }
@@ -2550,8 +3086,22 @@ RTSP: ${counts.rtsp}`,
       // Native preview ownership belongs to this page, never to a panel, menu or scroll cell.
       XComponent({ id: 'cameraPreview', type: 'surface', libraryname: 'streaming' })
         .width('100%').height('100%').renderFit(RenderFit.RESIZE_CONTAIN).backgroundColor('#000000').accessibilityLevel('no')
-      if (this.panel === 'preview') { this.previewChrome() } else { this.panelLayer() }
+      if (this.panel === 'preview') {
+        if (this.usbStage === 'opening' || this.usbStage === 'preview' || this.usbStage === 'publishing') {
+          this.usbPreview()
+        } else {
+          this.previewChrome()
+        }
+      } else { this.panelLayer() }
       if (this.overflowOpen) { this.overflowMenu() }
+      if (this.lensPickerOpen) {
+        LensPickerSheet({ devices: this.devices, lenses: this.usbLenses, facing: this.facingIdx,
+          deviceId: this.activeDeviceId || this.deviceId, usbSelected: this.usbSelected,
+          usbKey: this.usbKey, busy: this.cameraStarting, notice: this.lensNotice,
+          onUsb: (lens: UsbLens) => this.pickUsb(lens),
+          onBuiltin: (device: CameraDeviceOption) => this.pickBuiltin(device),
+          onRefresh: () => this.refreshLenses(), onDismiss: () => this.dismissLensPicker() })
+      }
     }.width('100%').height('100%').backgroundColor('#000000')
   }
 }

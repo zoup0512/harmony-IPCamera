@@ -71,6 +71,18 @@ export const rtmpStop: (server: object) => void;
 export const rtmpFailure: (server: object) => string;
 
 export const cameraDevices: () => string;
+/** USB preview is private until publishUsbLive; rtspStopCamera closes both phases. */
+export const usbLiveSizes: (descriptor: Uint8Array) => string;
+export const startUsbLive: (server: object, fd: number, descriptor: Uint8Array, cameraId: string,
+  width: number, height: number, rotation: number, mirror: boolean) => boolean;
+export const publishUsbLive: (server: object) => boolean;
+export const usbLiveStatus: (server: object) => string;
+/** Isolated diagnostics, loopback TCP 18556. A successful start only queues the request. */
+export const usbCameraResolutions: (deviceId: string) => string;
+export const startUvcProbe: (server: object, fd: number, descriptor: Uint8Array) => boolean;
+export const startCameraProbe: (server: object, pattern: boolean, deviceId: string, width: number, height: number) => boolean;
+export const cameraProbeStatus: (server: object) => string;
+export const stopCameraProbe: (server: object) => void;
 export const encoderOptions: (mime: string) => string;
 export const cameraResolutions: (front: boolean, deviceId?: string) => string;
 export interface DualCameraPlan {

@@ -25,10 +25,6 @@
       "value": "LAN announcements and manual port mapping"
     },
     {
-      "name": "svc_ui_switch_lens",
-      "value": "Switch front or rear camera"
-    },
-    {
       "name": "svc_ui_more",
       "value": "More actions"
     },

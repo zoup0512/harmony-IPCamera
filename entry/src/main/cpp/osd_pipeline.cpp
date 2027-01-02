@@ -399,9 +399,8 @@ uint64_t OsdPipeline::PrepareCameraSurface() {
   return 0;
 }
 
-bool OsdPipeline::Start(int reqWidth, int reqHeight, uint64_t uiSurfaceId,
-                        uint64_t* cameraSurfaceId, FrameSink sink,
-                        ErrorSink onError, CaptureOrientation orientation) {
+bool OsdPipeline::Initialize(int reqWidth, int reqHeight, uint64_t uiSurfaceId, FrameSink sink,
+                             ErrorSink onError, CaptureOrientation orientation) {
   if (!orientation.Valid()) return false;
   {
     std::lock_guard<std::mutex> lk(mu_);
@@ -501,7 +500,26 @@ bool OsdPipeline::Start(int reqWidth, int reqHeight, uint64_t uiSurfaceId,
     Fail("OSD output buffer allocation failed");
     return false;
   }
+  return true;
+}
 
+bool OsdPipeline::StartExternal(int width, int height, uint64_t uiSurfaceId, FrameSink sink,
+                                ErrorSink onError, CaptureOrientation orientation) {
+  if (!Initialize(width, height, uiSurfaceId, std::move(sink), std::move(onError), orientation)) return false;
+  try {
+    previewThread_ = std::thread(&OsdPipeline::PreviewLoop, this);
+  } catch (const std::system_error&) {
+    Fail("OSD preview thread start failed");
+    ClearUiSurface();
+    return false;
+  }
+  return true;
+}
+
+bool OsdPipeline::Start(int reqWidth, int reqHeight, uint64_t uiSurfaceId,
+                        uint64_t* cameraSurfaceId, FrameSink sink,
+                        ErrorSink onError, CaptureOrientation orientation) {
+  if (!Initialize(reqWidth, reqHeight, uiSurfaceId, std::move(sink), std::move(onError), orientation)) return false;
   if (!PrepareCameraSurface()) {
     Fail("consumer surface id failed");
     return false;
@@ -665,6 +683,17 @@ void OsdPipeline::CompositeOne() {
     return;
   }
 
+  CompositeFrame(camAddr, camW, camH, camStride, ch->format);
+  OH_NativeImage_ReleaseNativeWindowBuffer(image_, latest, -1);
+}
+
+void OsdPipeline::PushNv12(const uint8_t* data, size_t size) {
+  // A quarter turn swaps width and height but preserves the packed size.
+  if (image_ || !data || !size || size != nv12_.size()) return;
+  CompositeFrame(data, inW_, inH_, inW_, NATIVEBUFFER_PIXEL_FMT_YCBCR_420_SP);
+}
+
+void OsdPipeline::CompositeFrame(const uint8_t* camY, int camW, int camH, int camStride, int format) {
   ++frameCount_;
 
   // 1) Copy the camera frame into the tightly packed NV12 target, scaled to
@@ -672,10 +701,10 @@ void OsdPipeline::CompositeOne() {
   //    (output is always NV12; a camera NV21 source gets its UV pair
   //    swapped). The OSD is burned after this step, in the rotated — visual —
   //    coordinate system, so "top-left" is the top-left the viewer sees.
-  const uint8_t* camY = camAddr;
-  const uint8_t* camUv = camY + camYBytes;
+  const bool nv21Cam = format == static_cast<int>(NATIVEBUFFER_PIXEL_FMT_YCRCB_420_SP);
+  const uint8_t* camUv = camY + static_cast<size_t>(camStride) * camH;
   uint8_t* encY = nv12_.data();
-  uint8_t* encUv = encY + outputYBytes;
+  uint8_t* encUv = encY + static_cast<size_t>(outW_) * outH_;
   const bool sameSize = camW == inW_ && camH == inH_;
   // Maps an output (rotated) pixel coordinate back to the pre-rotation frame.
   auto toPre = [&](int ox, int oy, int* px, int* py) {
@@ -723,6 +752,10 @@ void OsdPipeline::CompositeOne() {
   const int outChromaH = outH_ / 2;
   for (int row = 0; row < outChromaH; ++row) {
     uint8_t* dstUv = encUv + static_cast<size_t>(outW_) * row;
+    if (rotation_ == 0 && sameSize && !nv21Cam) {
+      memcpy(dstUv, camUv + static_cast<size_t>(camStride) * row, static_cast<size_t>(outW_));
+      continue;
+    }
     for (int pair = 0; pair < outChromaW; ++pair) {
       // A corner of the 2x2 luma block is enough to identify its chroma
       // sample: 90-multiple rotations map blocks to blocks.
@@ -743,10 +776,7 @@ void OsdPipeline::CompositeOne() {
     }
   }
 
-  if (preOverlay_ && !preOverlay_(nv12_.data(), outputBytes, outW_, outH_)) {
-    OH_NativeImage_ReleaseNativeWindowBuffer(image_, latest, -1);
-    return;
-  }
+  if (preOverlay_ && !preOverlay_(nv12_.data(), nv12_.size(), outW_, outH_)) return;
 
   // Mirror the assembled scene (including PiP/layout), never the text or watermark.
   if (orientation_.mirror) MirrorPackedNv12(nv12_.data(), outW_, outH_);
@@ -759,7 +789,7 @@ void OsdPipeline::CompositeOne() {
     OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
                  "cam %{public}dx%{public}d stride=%{public}d fmt=%{public}d frame=%{public}d "
                  "osd=%{public}d rot=%{public}d text=%{public}dx%{public}d",
-                 camW, camH, camStride, ch->format, frameCount_,
+                 camW, camH, camStride, format, frameCount_,
                  snap.enabled ? 1 : 0, rotation_, tl.width, tl.height);
   }
   const OsdRenderer::Layer& text = renderer_.text();
@@ -814,7 +844,6 @@ void OsdPipeline::CompositeOne() {
       presentCv_.notify_one();
     }
   }
-  OH_NativeImage_ReleaseNativeWindowBuffer(image_, latest, -1);
 }
 
 void OsdPipeline::EnsureWmScaled(int dstW, int dstH, const OsdSnapshot& snap) {

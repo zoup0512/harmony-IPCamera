@@ -1,0 +1,14 @@
+{
+  "string": [
+    {"name": "lens_picker_title", "value": "选择摄像头"},
+    {"name": "lens_picker_builtin", "value": "手机内置"},
+    {"name": "lens_picker_front", "value": "前置摄像头"},
+    {"name": "lens_picker_rear", "value": "后置摄像头"},
+    {"name": "lens_picker_usb", "value": "USB 摄像头"},
+    {"name": "lens_picker_selected", "value": "已选择"},
+    {"name": "lens_picker_empty", "value": "请连接 USB 摄像头后刷新"},
+    {"name": "lens_picker_authorize", "value": "首次使用需授权"},
+    {"name": "lens_picker_pending", "value": "等待摄像头授权…"},
+    {"name": "lens_picker_close", "value": "关闭摄像头选择面板"}
+  ]
+}

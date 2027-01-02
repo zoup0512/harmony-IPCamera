@@ -74,7 +74,7 @@ struct DualCameraCapture::State {
     const Camera_Device* first = nullptr;
     const Camera_Device* second = nullptr;
     for (uint32_t i = 0; i < count; ++i) {
-      if (!devices[i].cameraId) continue;
+      if (!devices[i].cameraId || devices[i].connectionType != CAMERA_CONNECTION_BUILT_IN) continue;
       if (p.primaryId == devices[i].cameraId) first = &devices[i];
       if (p.secondaryId == devices[i].cameraId) second = &devices[i];
     }

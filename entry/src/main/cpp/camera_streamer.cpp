@@ -144,8 +144,29 @@ void CameraStreamer::PumpPendingFrame() {
   if (!hasPending_ && pendingFrame_.capacity() < frame.capacity()) pendingFrame_.swap(frame);
 }
 
-// Called without pendingMu_ from the codec callback or the OSD worker. Cleanup
-// joins the OSD worker and stops the codec before destroying it.
+void CameraStreamer::FeedNv12(const uint8_t* nv12, size_t size) {
+  FreeInput input{};
+  {
+    std::lock_guard<std::mutex> lk(pendingMu_);
+    if (!running_.load()) return;
+    if (freeInputs_.empty() || !layoutReady_.load(std::memory_order_acquire)) {
+      // Keep only the newest frame until the codec offers an index.
+      pendingFrame_.assign(nv12, nv12 + size);
+      hasPending_ = true;
+      pendingCv_.notify_all();
+      return;
+    }
+    input = freeInputs_.front();
+    freeInputs_.erase(freeInputs_.begin());
+    hasPending_ = false;
+  }
+  if (!PushFrame(input, nv12, size)) {
+    std::lock_guard<std::mutex> lk(pendingMu_);
+    if (running_.load()) freeInputs_.push_back(input);
+  }
+}
+
+// Called without pendingMu_ from the codec callback or the frame producer.
 bool CameraStreamer::PushFrame(const FreeInput& input, const uint8_t* frame, size_t size) {
   if (!running_.load() || !encoder_ || !layoutReady_.load(std::memory_order_acquire)) return false;
   const size_t packedY = static_cast<size_t>(encW_) * encH_;
@@ -279,7 +300,7 @@ bool CameraStreamer::Start(int width, int height, int bitrate, const char* mimeT
                            uint64_t previewSurfaceId, bool osdEnabled, FrameSink sink,
                            ErrorSink onError, const std::string& deviceId,
                            const std::string& encoderName, int avcProfile,
-                           CaptureOrientation orientation) {
+                           CaptureOrientation orientation, Camera_Connection connection) {
   if (running_.load() || !orientation.Valid()) return false;
   RunConfig config;
   config.orientation = orientation;
@@ -288,7 +309,8 @@ bool CameraStreamer::Start(int width, int height, int bitrate, const char* mimeT
   config.bitrate = bitrate;
   config.iFrameMs = iFrameIntervalMs > 0 ? iFrameIntervalMs : 2000;
   config.mime = mimeType ? mimeType : "video/avc";
-  config.front = frontCamera;
+  config.connection = connection;
+  config.front = connection == CAMERA_CONNECTION_BUILT_IN && frontCamera;
   config.deviceId = deviceId;
   config.encoderName = encoderName;
   config.avcProfile = avcProfile;
@@ -324,6 +346,31 @@ Camera_ErrorCode CameraStreamer::ConfigureOutputs(const Camera_Profile& profile,
   return err;
 }
 
+Camera_ErrorCode CameraStreamer::ConfigureUsbOutput(const Camera_Profile& profile, uint64_t surfaceId,
+                                                   bool supportsVideo, bool supportsDefault) {
+  if (!supportsVideo) return ConfigureOutputs(profile, surfaceId, 0);
+  auto err = OH_CaptureSession_SetSessionMode(session_, NORMAL_VIDEO);
+  if (err == CAMERA_OK) err = ConfigureOutputs(profile, surfaceId, 0);
+  if (err == CAMERA_OK) {
+    videoFpsAvailable_ = true;
+    return CAMERA_OK;
+  }
+  // Only retry a rejected configuration if this exact profile is also
+  // advertised for the default session. Never reopen or select another input.
+  if (!supportsDefault || (err != CAMERA_INVALID_ARGUMENT && err != CAMERA_OPERATION_NOT_ALLOWED &&
+                           err != CAMERA_UNRESOLVED_CONFLICTS_WITH_CURRENT_CONFIGURATIONS)) return err;
+  if (preview_) {
+    OH_PreviewOutput_Release(preview_);
+    preview_ = nullptr;
+  }
+  OH_CaptureSession_Release(session_);
+  session_ = nullptr;
+  err = OH_CameraManager_CreateCaptureSession(manager_, &session_);
+  if (err != CAMERA_OK) return err;
+  if (!session_) return CAMERA_INVALID_ARGUMENT;
+  return ConfigureOutputs(profile, surfaceId, 0);
+}
+
 bool CameraStreamer::StartRun(RunConfig config, FrameSink sink, ErrorSink onError,
                               bool allowOsdFallback) {
   {
@@ -335,8 +382,10 @@ bool CameraStreamer::StartRun(RunConfig config, FrameSink sink, ErrorSink onErro
   running_ = true;
 
   const bool useDual = config.dualLayout != 0;
+  const bool singleCamera = !useDual && !config.externalInput;
+  const bool usb = config.connection == CAMERA_CONNECTION_USB_PLUGIN;
   Camera_ErrorCode err = CAMERA_OK;
-  if (!useDual) err = OH_Camera_GetCameraManager(&manager_);
+  if (singleCamera) err = OH_Camera_GetCameraManager(&manager_);
   CameraProfiles lists(manager_);
   auto fail = [&](const std::string& step, int code) {
     Fail(step, code);
@@ -351,10 +400,10 @@ bool CameraStreamer::StartRun(RunConfig config, FrameSink sink, ErrorSink onErro
   if (!CheckEncoderChoice(config.mime, config.encoderName, config.avcProfile, config.bitrate, requestCbr)) {
     return fail("Unsupported encoder, bitrate or AVC profile", CAMERA_INVALID_ARGUMENT);
   }
-  if (!useDual) {
+  if (singleCamera) {
     if (err != CAMERA_OK || !manager_) return fail("GetCameraManager", err);
     const char* step = nullptr;
-    err = lists.Load(config.front, step, config.deviceId);
+    err = lists.Load(config.front, step, config.deviceId, config.connection);
     if (err != CAMERA_OK) return fail(step, err);
     const Camera_Profile* exact = lists.Exact(width, height);
     if (!exact) return fail("Unsupported preview resolution " + std::to_string(width) + "x" +
@@ -364,23 +413,29 @@ bool CameraStreamer::StartRun(RunConfig config, FrameSink sink, ErrorSink onErro
     err = OH_CameraManager_CreateCameraInput(manager_, lists.Device(), &input_);
     if (err != CAMERA_OK || !input_) return fail("CreateCameraInput", err);
     const bool supportsVideo = lists.SupportsVideoPreview(profile);
+    const bool supportsDefault = usb && lists.SupportsDefaultPreview(profile);
     lists.Free();
     err = OH_CameraInput_Open(input_);
     if (err != CAMERA_OK) return fail("CameraInputOpen (permission?)", err);
     err = OH_CameraManager_CreateCaptureSession(manager_, &session_);
     if (err != CAMERA_OK || !session_) return fail("CreateCaptureSession", err);
-    videoFpsAvailable_ = supportsVideo && OH_CaptureSession_SetSessionMode(session_, NORMAL_VIDEO) == CAMERA_OK;
-    if (pixels.rotation == CaptureRotation::Auto && config.autoRotation == CaptureRotation::Auto) {
+    videoFpsAvailable_ = !usb && supportsVideo && OH_CaptureSession_SetSessionMode(session_, NORMAL_VIDEO) == CAMERA_OK;
+    const bool queryRotation = pixels.rotation == CaptureRotation::Auto && config.autoRotation == CaptureRotation::Auto;
+    if (usb || queryRotation) {
       // CameraKit can resolve the actual lens only after its output is bound.
       // This same surface receives the frames if they need to be rotated.
       osd_ = std::make_unique<OsdPipeline>();
       const uint64_t preparedSurface = osd_->PrepareCameraSurface();
       if (preparedSurface) {
-        err = ConfigureOutputs(profile, preparedSurface, 0);
+        err = usb ? ConfigureUsbOutput(profile, preparedSurface, supportsVideo, supportsDefault)
+                  : ConfigureOutputs(profile, preparedSurface, 0);
         if (err != CAMERA_OK) return fail("CaptureSessionConfig", err);
-        config.autoRotation = LensPreviewRotation(preview_);
+        if (queryRotation) {
+          config.autoRotation = LensPreviewRotation(preview_);
+          if (usb && config.autoRotation == CaptureRotation::Auto) config.autoRotation = CaptureRotation::Deg0;
+        }
       } else {
-        if (pixels.mirror || (config.osd && !allowOsdFallback)) return fail("Prepare camera surface", CAMERA_INVALID_ARGUMENT);
+        if (usb || pixels.mirror || (config.osd && !allowOsdFallback)) return fail("Prepare camera surface", CAMERA_INVALID_ARGUMENT);
         // A device that cannot allocate a CPU surface can still stream an
         // upright frame directly. Check its actual output before publishing.
         probeEncoderSurface = true;
@@ -411,8 +466,16 @@ bool CameraStreamer::StartRun(RunConfig config, FrameSink sink, ErrorSink onErro
   // transform there. If the lens query fails, Auto can use the UI transform.
   const bool needsAutoCorrection = pixels.rotation == CaptureRotation::Auto
       ? config.previewId != 0 : pixels.rotation != CaptureRotation::Deg0;
-  const bool requirePixels = config.orientation.RequiresPixels() || needsAutoCorrection;
-  if (config.osd || useDual || requirePixels) {
+  const bool requirePixels = usb || config.orientation.RequiresPixels() || needsAutoCorrection;
+  auto feed = [this](const uint8_t* nv12, size_t size) { FeedNv12(nv12, size); };
+  if (config.externalInput && (requirePixels || config.osd)) {
+    // UVC has already decoded the pixels. Use the same compositor and preview
+    // as CameraKit without acquiring another input surface.
+    osd_ = std::make_unique<OsdPipeline>();
+    if (!osd_->StartExternal(width, height, config.previewId, feed, {}, pixels)) {
+      return fail("Start UVC preview", CAMERA_INVALID_ARGUMENT);
+    }
+  } else if (config.osd || useDual || requirePixels) {
     if (!osd_) osd_ = std::make_unique<OsdPipeline>();
     if (useDual) {
       dual_ = std::make_unique<DualCameraCapture>();
@@ -423,27 +486,7 @@ bool CameraStreamer::StartRun(RunConfig config, FrameSink sink, ErrorSink onErro
     bool ok = osd_->Start(
         width, height, config.previewId,
         &cameraSurfaceId,
-        [this](const uint8_t* nv12, size_t size) {
-          FreeInput input{};
-          {
-            std::lock_guard<std::mutex> lk(pendingMu_);
-            if (!running_.load()) return;
-            if (freeInputs_.empty()) {
-              // Keep only the newest frame until the codec offers an index.
-              pendingFrame_.assign(nv12, nv12 + size);
-              hasPending_ = true;
-              pendingCv_.notify_all();
-              return;
-            }
-            input = freeInputs_.front();
-            freeInputs_.erase(freeInputs_.begin());
-            hasPending_ = false;  // this frame is newer than any waiting one
-          }
-          if (!PushFrame(input, nv12, size)) {
-            std::lock_guard<std::mutex> lk(pendingMu_);
-            if (running_.load()) freeInputs_.push_back(input);
-          }
-        },
+        feed,
         [](const std::string& err) {
           OH_LOG_Print(LOG_APP, LOG_ERROR, LOG_DOMAIN, LOG_TAG, "osd: %{public}s",
                        err.c_str());
@@ -468,7 +511,7 @@ bool CameraStreamer::StartRun(RunConfig config, FrameSink sink, ErrorSink onErro
   }
   int encW = width;
   int encH = height;
-  if (cameraSurfaceId != 0) {
+  if (cameraSurfaceId != 0 || (config.externalInput && osd_)) {
     // Rotated output: 90/270 swaps the encoder dimensions.
     encW = osd_->OutWidth();
     encH = osd_->OutHeight();
@@ -490,21 +533,22 @@ bool CameraStreamer::StartRun(RunConfig config, FrameSink sink, ErrorSink onErro
   // Rate control follows the chosen capture range; 30 when the device default is used.
   OH_AVFormat_SetDoubleValue(format, OH_MD_KEY_FRAME_RATE,
                              config.fpsMax > 0 ? static_cast<double>(config.fpsMax) : 30.0);
-  if (cameraSurfaceId && !OH_AVFormat_SetIntValue(format, OH_MD_KEY_PIXEL_FORMAT, AV_PIXEL_FORMAT_NV12)) {
+  const bool bufferMode = cameraSurfaceId != 0 || config.externalInput;
+  if (bufferMode && !OH_AVFormat_SetIntValue(format, OH_MD_KEY_PIXEL_FORMAT, AV_PIXEL_FORMAT_NV12)) {
     OH_AVFormat_Destroy(format);
     return fail("Set encoder NV12 input", AV_ERR_INVALID_VAL);
   }
   aerr = OH_VideoEncoder_Configure(encoder_, format);
   OH_AVFormat_Destroy(format);
   if (aerr != AV_ERR_OK) return fail("EncoderConfigure", aerr);
-  if (cameraSurfaceId == 0) {
+  if (!bufferMode) {
     // Surface mode: camera renders into the encoder's producer surface.
     aerr = OH_VideoEncoder_GetSurface(encoder_, &window_);
     if (aerr != AV_ERR_OK || window_ == nullptr) return fail("EncoderGetSurface", aerr);
   }
   aerr = OH_VideoEncoder_Prepare(encoder_);
   if (aerr != AV_ERR_OK) return fail("EncoderPrepare", aerr);
-  if (!useDual && (!preview_ || !cameraSurfaceId)) {
+  if (singleCamera && (!preview_ || !cameraSurfaceId)) {
     uint64_t target = cameraSurfaceId;
     if (!target && (OH_NativeWindow_GetSurfaceId(window_, &target) != 0 || !target)) {
       return fail("Encoder surface id", CAMERA_INVALID_ARGUMENT);
@@ -520,7 +564,7 @@ bool CameraStreamer::StartRun(RunConfig config, FrameSink sink, ErrorSink onErro
     }
     if (!cameraSurfaceId) osd_.reset();  // Old output released its surface.
   }
-  bufferInput_ = cameraSurfaceId != 0;
+  bufferInput_ = bufferMode;
   if (useDual) {
     // Overlapping cameras cannot be inferred from two single-camera profiles.
     // The dual owner opens both sessions using the pair's concurrent plan.
@@ -546,11 +590,11 @@ bool CameraStreamer::StartRun(RunConfig config, FrameSink sink, ErrorSink onErro
   aerr = OH_VideoEncoder_Start(encoder_);
   if (aerr != AV_ERR_OK) return fail("EncoderStart", aerr);
   // The codec reports its real stride and slice height only after it is running.
-  if (cameraSurfaceId) {
+  if (bufferMode) {
     if (!ReadInputLayout()) return fail("Invalid encoder NV12 layout", AV_ERR_INVALID_VAL);
     PumpPendingFrame();
   }
-  if (useDual) {
+  if (!singleCamera) {
     config_ = std::move(config);
     return true;
   }
@@ -584,7 +628,7 @@ bool CameraStreamer::RequestKeyFrame() {
 }
 
 bool CameraStreamer::SetTorch(bool on) {
-  if (manager_ == nullptr) return false;
+  if (manager_ == nullptr || IsUsb()) return false;
   Camera_ErrorCode err =
       OH_CameraManager_SetTorchMode(manager_, on ? Camera_TorchMode(1) : Camera_TorchMode(0));
   if (err != CAMERA_OK) {
@@ -598,7 +642,7 @@ std::vector<std::pair<int, int>> CameraStreamer::AvailableResolutions() const {
   if (!IsRunning() || DualLayout()) return {};
   CameraProfiles profiles(manager_);
   const char* step = nullptr;
-  if (profiles.Load(config_.front, step, config_.deviceId) != CAMERA_OK) return {};
+  if (profiles.Load(config_.front, step, config_.deviceId, config_.connection) != CAMERA_OK) return {};
   return profiles.Resolutions();
 }
 
@@ -609,7 +653,7 @@ CameraStreamer::ResizeResult CameraStreamer::ChangeResolution(int width, int hei
   {
     CameraProfiles profiles(manager_);
     const char* step = nullptr;
-    if (profiles.Load(config_.front, step, config_.deviceId) != CAMERA_OK ||
+    if (profiles.Load(config_.front, step, config_.deviceId, config_.connection) != CAMERA_OK ||
         !profiles.Exact(width, height)) return ResizeResult::Rejected;
   }
   RunConfig next = config_;
@@ -620,7 +664,7 @@ CameraStreamer::ResizeResult CameraStreamer::ChangeResolution(int width, int hei
 
 CameraStreamer::ResizeResult CameraStreamer::SetDualLayout(int layout, const DualCameraPlan* plan) {
   if (!IsRunning()) return ResizeResult::Stopped;
-  if (layout < 0 || layout > 3) return ResizeResult::Rejected;
+  if (IsUsb() || layout < 0 || layout > 3) return ResizeResult::Rejected;
   RunConfig next = config_;
   if (layout == 0) {
     if (!config_.dualLayout) return ResizeResult::Unchanged;
@@ -670,7 +714,7 @@ CameraStreamer::ResizeResult CameraStreamer::ReplaceRun(const RunConfig& next) {
 }
 
 bool CameraStreamer::SwitchFacing() {
-  if (!IsRunning() || DualLayout()) return false;
+  if (!IsRunning() || IsUsb() || DualLayout()) return false;
   RunConfig next = config_;
   next.front = !next.front;
   next.autoRotation = CaptureRotation::Auto;

@@ -3,6 +3,7 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -20,7 +21,10 @@
 #include <chrono>
 
 #include "camera_capabilities.h"
+#include "camera_probe.h"
 #include "camera_streamer.h"
+#include "usb_live_source.h"
+#include "uvc_frames.h"
 #include "rtsp_client.h"
 #include "rtmp_viewer.h"
 #include "rtmp_tls_napi.h"
@@ -171,13 +175,17 @@ struct EncodedSize { int width, height; };
 
 struct ServerHolder {
   ipcam::RtspServer server;
+  ipcam::CameraProbe cameraProbe;
   std::shared_ptr<ipcam::FlvStream> flv = std::make_shared<ipcam::FlvStream>();
   std::unique_ptr<ipcam::TestPatternSource> pattern;
   std::unique_ptr<ipcam::CameraStreamer> camera;
+  std::unique_ptr<ipcam::UsbLiveSource> usbLive;
   std::mutex cameraMu;
   // Serialize remote reconfiguration with starting consumers. The encoder's
   // callbacks must never take this lock (stopping the encoder drains them).
   std::mutex mediaControlMu;
+  bool usbSharing = false;
+  bool usbRecordFailed = false;
   uint64_t remoteSizeGeneration = 0;  // guarded by cameraMu
   std::unique_ptr<ipcam::MicStreamer> mic;
   std::unique_ptr<ipcam::OpusStream> opus = std::make_unique<ipcam::OpusStream>();
@@ -384,14 +392,42 @@ struct ServerHolder {
     }
   }
 
+  // Called under mediaControlMu after all frames from this source have drained.
+  void FinishUsbOutput() {
+    if (!std::exchange(usbSharing, false)) return;
+    webStream->SetMotionEnabled(false);
+    server.DisconnectVideoClients();
+    if (http) http->DisconnectVideoClients();
+    ResetVideoFormat(0, 0, false);
+    StopRtmpOutputs();
+    // The next explicit stop must report a failed close even after hot unplug.
+    usbRecordFailed = !StopRecorderOutput();
+  }
+
+  // Only the JS owner detaches or replaces usbLive. A failure callback also
+  // takes mediaControlMu, so let it finish before joining the worker.
+  void StopUsbLive() {
+    std::unique_ptr<ipcam::UsbLiveSource> current;
+    {
+      std::lock_guard<std::mutex> control(mediaControlMu);
+      std::lock_guard<std::mutex> lk(cameraMu);
+      current = std::move(usbLive);
+    }
+    if (!current) return;
+    current->Stop();
+    std::lock_guard<std::mutex> control(mediaControlMu);
+    FinishUsbOutput();
+  }
+
   bool CameraIsRunning() {
     std::lock_guard<std::mutex> lk(cameraMu);
-    return camera && camera->IsRunning();
+    return usbLive || (camera && camera->IsRunning());
   }
 
   // Both mediaControlMu and cameraMu are held while admitting a new consumer.
   bool HasVideoSource() const {
-    return (camera && camera->IsRunning()) || (pattern && pattern->IsRunning());
+    return (usbLive && usbLive->IsPublished()) || (camera && camera->IsRunning()) ||
+           (pattern && pattern->IsRunning());
   }
 
   // Encoder rebuilds share mediaControlMu with resize, dual layout and camera start.
@@ -400,6 +436,7 @@ struct ServerHolder {
     std::unique_lock<std::mutex> control(mediaControlMu, std::try_to_lock);
     if (!control.owns_lock()) return false;
     std::lock_guard<std::mutex> lk(cameraMu);
+    if (usbLive) return usbLive->IsPublished() && usbLive->RequestKeyFrame();
     if (!camera || !camera->IsRunning() || MediaOutputInUse()) return false;
     const bool ok = camera->Restart();
     if (!camera->IsRunning()) ResetVideoFormat(0, 0, videoIsH265.load());  // rollback also failed
@@ -408,6 +445,7 @@ struct ServerHolder {
 
   bool AttachCameraPreview(uint64_t surfaceId) {
     std::lock_guard<std::mutex> lk(cameraMu);
+    if (usbLive) return usbLive->AttachPreview(surfaceId);
     return camera && camera->AttachPreview(surfaceId);
   }
 
@@ -512,6 +550,7 @@ struct ServerHolder {
         }
         // Publish the writer before asking for the sync frame that opens the segment.
         if (camera) camera->RequestKeyFrame();
+        if (usbLive) usbLive->RequestKeyFrame();
         return true;
       }
       failed->store(true);
@@ -532,7 +571,7 @@ struct ServerHolder {
     // Stop accepts no new input, drains its worker (including any fatal sink)
     // before touching the writer. No lock held, and no passthrough window.
     if (encoder) encoder->Stop();
-    if (!current) return true;
+    if (!current) return !std::exchange(usbRecordFailed, false);
     const bool ok = current->Stop();
     std::lock_guard<std::mutex> lk(outputsMu);
     if (recorder == current) { recordEncoder.reset(); recorder.reset(); }
@@ -592,6 +631,7 @@ void ServerFinalize(napi_env /*env*/, void* data, void* /*hint*/) {
     std::lock_guard<std::mutex> lk(g_holderMu);
     if (g_holder == holder) g_holder = nullptr;
   }
+  holder->StopUsbLive();
   if (holder->http) {
     holder->http->Stop();
     holder->http.reset();
@@ -713,6 +753,11 @@ napi_value RtspStart(napi_env env, napi_callback_info info) {
 
   bool ok = holder->server.Start(cfg, [holder](ipcam::RtspEvent event, int clients,
                                                const std::string& detail) {
+    if (event == ipcam::RtspEvent::kClientPlaying) {
+      // A low-rate USB camera can take several seconds to reach its next GOP.
+      std::unique_lock<std::mutex> lk(holder->cameraMu, std::try_to_lock);
+      if (lk && holder->usbLive && holder->usbLive->IsPublished()) holder->usbLive->RequestKeyFrame();
+    }
     PostEvent(holder, event, clients, detail);
   });
   napi_value result;
@@ -1037,6 +1082,172 @@ napi_value CameraDevices(napi_env env, napi_callback_info) {
   return MediaJson(env, ipcam::CameraDevicesJson());
 }
 
+napi_value UsbCameraResolutions(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value arg;
+  napi_get_cb_info(env, info, &argc, &arg, nullptr, nullptr);
+  std::string id;
+  if (!argc || !MediaString(env, arg, id) || id.empty()) return InvalidArgs(env);
+  return MediaJson(env, ipcam::CameraResolutionsJson(false, id, CAMERA_CONNECTION_USB_PLUGIN));
+}
+
+napi_value UsbLiveSizes(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value descriptor;
+  napi_get_cb_info(env, info, &argc, &descriptor, nullptr, nullptr);
+  const uint8_t* raw = nullptr;
+  size_t size = 0;
+  if (!argc || !GetBufferArg(env, descriptor, &raw, &size)) return InvalidArgs(env);
+  if (!raw || size > 65535 + 18) return MediaJson(env, "[]");
+  std::set<std::pair<int, int>> seen;
+  std::string json = "[";
+  for (const auto& mode : ipcam::UvcIsoModes(raw, size)) {
+    if (!seen.emplace(mode.width, mode.height).second) continue;
+    if (seen.size() > 1) json += ",";
+    json += "{\"width\":" + std::to_string(mode.width) + ",\"height\":" + std::to_string(mode.height) + "}";
+  }
+  return MediaJson(env, json + "]");
+}
+
+napi_value StartUsbLive(napi_env env, napi_callback_info info) {
+  size_t argc = 8;
+  napi_value argv[8];
+  napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+  auto* holder = argc == 8 ? HolderFromArg(env, argv[0]) : nullptr;
+  int fd = -1;
+  const uint8_t* raw = nullptr;
+  size_t size = 0;
+  ipcam::UsbLiveSource::Options options;
+  if (!holder || !MediaInt(env, argv[1], -1, INT32_MAX, fd) ||
+      !GetBufferArg(env, argv[2], &raw, &size) || !MediaString(env, argv[3], options.cameraId) ||
+      !MediaInt(env, argv[4], 0, INT32_MAX, options.width) || !MediaInt(env, argv[5], 0, INT32_MAX, options.height) ||
+      !MediaInt(env, argv[6], 0, 270, options.rotation) || options.rotation % 90 != 0 ||
+      napi_get_value_bool(env, argv[7], &options.mirror) != napi_ok) return InvalidArgs(env);
+  if (fd < 0 ? (options.cameraId.empty() || size != 0) :
+      (!raw || size < 9 || size > 65535 + 18 || !options.cameraId.empty())) return MediaBool(env, false);
+
+  std::lock_guard<std::mutex> control(holder->mediaControlMu);
+  const auto probe = holder->cameraProbe.GetStatus();
+  if ((probe.phase != "idle" && probe.phase != "failed") || holder->CameraIsRunning() ||
+      holder->pattern || holder->MediaOutputInUse() || holder->webStream->MotionEnabled() ||
+      holder->snapshot->IsBusy()) return MediaBool(env, false);
+
+  options.surfaceId = g_pendingPreviewId.load();
+  auto usb = std::make_unique<ipcam::UsbLiveSource>();
+  const bool ok = usb->Start(options, fd, raw, size,
+      [holder](const uint8_t* data, size_t bytes, ipcam::TimestampUs ts) {
+        holder->PushVideo(data, bytes, ts);
+      },
+      [holder](const std::string&) {
+        // Report the failure via usbLiveStatus, even when ArkTS missed an event.
+        std::lock_guard<std::mutex> control(holder->mediaControlMu);
+        if (holder->usbLive) holder->FinishUsbOutput();
+      });
+  if (ok) {
+    std::lock_guard<std::mutex> lk(holder->cameraMu);
+    holder->usbLive = std::move(usb);
+    holder->usbLive->AttachPreview(g_pendingPreviewId.load());
+  }
+  return MediaBool(env, ok);
+}
+
+napi_value PublishUsbLive(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value arg;
+  napi_get_cb_info(env, info, &argc, &arg, nullptr, nullptr);
+  auto* holder = argc ? HolderFromArg(env, arg) : nullptr;
+  if (!holder) return InvalidArgs(env);
+  std::lock_guard<std::mutex> control(holder->mediaControlMu);
+  if (!holder->usbLive || !holder->server.IsRunning() || holder->MediaOutputInUse() ||
+      holder->webStream->MotionEnabled() || holder->snapshot->IsBusy()) return MediaBool(env, false);
+  const auto status = holder->usbLive->GetStatus();
+  if (status.phase != "preview" || status.encodedWidth <= 0 || status.encodedHeight <= 0) {
+    return MediaBool(env, false);
+  }
+  // Existing viewers must reconnect before they can see a different camera.
+  holder->server.DisconnectVideoClients();
+  if (holder->http) holder->http->DisconnectVideoClients();
+  holder->ResetVideoFormat(status.encodedWidth, status.encodedHeight, false);
+  holder->usbSharing = holder->usbLive->Publish();
+  if (!holder->usbSharing) holder->ResetVideoFormat(0, 0, false);
+  return MediaBool(env, holder->usbSharing);
+}
+
+napi_value UsbLiveStatus(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value arg;
+  napi_get_cb_info(env, info, &argc, &arg, nullptr, nullptr);
+  auto* holder = argc ? HolderFromArg(env, arg) : nullptr;
+  if (!holder) return InvalidArgs(env);
+  std::lock_guard<std::mutex> lk(holder->cameraMu);
+  const auto status = holder->usbLive ? holder->usbLive->GetStatus() : ipcam::UsbLiveSource::Status{};
+  return MediaJson(env, "{\"phase\":\"" + status.phase + "\",\"error\":\"" + JsonEscapeStr(status.error) +
+                        "\",\"width\":" + std::to_string(status.width) + ",\"height\":" + std::to_string(status.height) +
+                        ",\"encodedWidth\":" + std::to_string(status.encodedWidth) +
+                        ",\"encodedHeight\":" + std::to_string(status.encodedHeight) +
+                        ",\"fps\":" + std::to_string(status.fps) + "}");
+}
+
+bool ProbeBusy(ServerHolder* holder) {
+  return holder->server.IsRunning() || (holder->http && holder->http->IsRunning()) ||
+         holder->CameraIsRunning() || holder->pattern || holder->MediaOutputInUse();
+}
+
+napi_value StartUvcProbe(napi_env env, napi_callback_info info) {
+  size_t argc = 3;
+  napi_value argv[3];
+  napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+  auto* holder = argc == 3 ? HolderFromArg(env, argv[0]) : nullptr;
+  int32_t fd;
+  const uint8_t* bytes = nullptr;
+  size_t size = 0;
+  if (!holder || !PositiveInt(env, argv[1], fd) || !GetBufferArg(env, argv[2], &bytes, &size)) {
+    return InvalidArgs(env);
+  }
+  std::lock_guard<std::mutex> control(holder->mediaControlMu);
+  return MediaBool(env, !ProbeBusy(holder) && holder->cameraProbe.StartUvc(fd, bytes, size));
+}
+
+napi_value StartCameraProbe(napi_env env, napi_callback_info info) {
+  size_t argc = 5;
+  napi_value argv[5];
+  napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+  auto* holder = argc == 5 ? HolderFromArg(env, argv[0]) : nullptr;
+  bool pattern = false;
+  std::string id;
+  int32_t width, height;
+  if (!holder || napi_get_value_bool(env, argv[1], &pattern) != napi_ok ||
+      !MediaString(env, argv[2], id) || !PositiveInt(env, argv[3], width) ||
+      !PositiveInt(env, argv[4], height)) return InvalidArgs(env);
+  std::lock_guard<std::mutex> control(holder->mediaControlMu);
+  if (ProbeBusy(holder)) return MediaBool(env, false);
+  return MediaBool(env, holder->cameraProbe.Start(pattern, id, width, height));
+}
+
+napi_value CameraProbeStatus(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value arg;
+  napi_get_cb_info(env, info, &argc, &arg, nullptr, nullptr);
+  auto* holder = argc ? HolderFromArg(env, arg) : nullptr;
+  if (!holder) return InvalidArgs(env);
+  const auto status = holder->cameraProbe.GetStatus();
+  return MediaJson(env, "{\"phase\":\"" + status.phase + "\",\"frames\":" + std::to_string(status.frames) +
+                        ",\"firstFrameMs\":" + std::to_string(status.firstFrameMs) +
+                        ",\"description\":\"" + JsonEscapeStr(status.description) + "\"" +
+                        ",\"error\":\"" + JsonEscapeStr(status.error) + "\"}");
+}
+
+napi_value StopCameraProbe(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value arg, result;
+  napi_get_cb_info(env, info, &argc, &arg, nullptr, nullptr);
+  auto* holder = argc ? HolderFromArg(env, arg) : nullptr;
+  if (!holder) return InvalidArgs(env);
+  holder->cameraProbe.Stop();
+  napi_get_undefined(env, &result);
+  return result;
+}
+
 napi_value EncoderOptions(napi_env env, napi_callback_info info) {
   size_t argc = 1;
   napi_value argv[1];
@@ -1069,6 +1280,7 @@ napi_value CameraRemoteSizeState(napi_env env, napi_callback_info info) {
     std::lock_guard<std::mutex> lk(holder->cameraMu);
     const bool running = holder->camera && holder->camera->IsRunning();
     state = "{\"generation\":" + std::to_string(holder->remoteSizeGeneration) +
+        (holder->usbLive ? ",\"usb\":true" : "") +
         ",\"running\":" + (running ? "true" : "false") +
         ",\"pattern\":" + (holder->pattern && holder->pattern->IsRunning() ? "true" : "false") +
         ",\"front\":" + (running && holder->camera->IsFront() ? "true" : "false") +
@@ -1218,7 +1430,8 @@ napi_value RtspStartCamera(napi_env env, napi_callback_info info) {
       (argc >= 10 && MediaArgPresent(env, argv[9]) && !MediaInt(env, argv[9], -1, INT32_MAX, avcProfile))) return InvalidArgs(env);
   std::lock_guard<std::mutex> control(holder->mediaControlMu);
   ServerHolder::VideoChangeLease lease{*holder};
-  if (holder->MediaOutputInUse() || ((holder->CameraIsRunning() || holder->pattern) && !lease.Acquire())) return MediaBool(env, false);
+  if (holder->usbLive || holder->MediaOutputInUse() ||
+      ((holder->CameraIsRunning() || holder->pattern) && !lease.Acquire())) return MediaBool(env, false);
   if (holder->pattern) {
     holder->pattern->Stop();
     holder->pattern.reset();
@@ -1262,6 +1475,7 @@ napi_value RtspStopCamera(napi_env env, napi_callback_info info) {
   if (argc < 1) return InvalidArgs(env);
   ServerHolder* holder = HolderFromArg(env, argv[0]);
   if (holder != nullptr) {
+    holder->StopUsbLive();
     std::lock_guard<std::mutex> control(holder->mediaControlMu);
     holder->StopCameraOutput();
   }
@@ -1690,6 +1904,7 @@ napi_value RtspTakeSnapshot(napi_env env, napi_callback_info info) {
     return nullptr;
   }
   std::lock_guard<std::mutex> control(holder->mediaControlMu);
+  if (holder->usbLive && !holder->usbLive->IsPublished()) return MediaBool(env, false);
   const auto size = holder->encodedSize.load();
   int w = size.width, h = size.height;
   auto vp = holder->server.GetVideoParams();
@@ -1753,7 +1968,10 @@ napi_value RtspStartHttp(napi_env env, napi_callback_info info) {
     holder->httpWebStreamActive = false;
   }
   holder->filesDir = dir;
-  if (!holder->http) holder->http = std::make_unique<ipcam::HttpServer>();
+  if (!holder->http) {
+    std::lock_guard<std::mutex> control(holder->mediaControlMu);
+    holder->http = std::make_unique<ipcam::HttpServer>();
+  }
   std::string userStr = user;
   std::string passStr = pass;
   bool allowLegacyVideoPassword = false;
@@ -1783,7 +2001,11 @@ napi_value RtspStartHttp(napi_env env, napi_callback_info info) {
     s += "\nosd=" + std::string(ipcam::OsdEnabled() ? "on" : "off");
     {
       std::lock_guard<std::mutex> lk(weakHolder->cameraMu);
-      s += weakHolder->camera && weakHolder->camera->IsFront() ? "\nencoder=front" : "\nencoder=rear";
+      if (weakHolder->usbLive) {
+        s += weakHolder->usbLive->IsPublished() ? "\nencoder=usb" : "\nencoder=none";
+      } else {
+        s += weakHolder->camera && weakHolder->camera->IsFront() ? "\nencoder=front" : "\nencoder=rear";
+      }
     }
     return s;
   });
@@ -1855,6 +2077,7 @@ napi_value RtspSetMotion(napi_env env, napi_callback_info info) {
   std::lock_guard<std::mutex> control(holder->mediaControlMu);
   bool enabled = false;
   napi_get_value_bool(env, argv[1], &enabled);
+  if (holder->usbLive && !holder->usbLive->IsPublished()) enabled = false;
   if (argc >= 3) {
     double timeoutSec = 15;  // Android motion_timeout default; clamped natively
     napi_get_value_double(env, argv[2], &timeoutSec);
@@ -2207,6 +2430,15 @@ napi_value Init(napi_env env, napi_value exports) {
       {"serviceViewerCounts", nullptr, ServiceViewerCounts, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"cameraToggleTorch", nullptr, CameraToggleTorch, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"cameraDevices", nullptr, CameraDevices, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"usbCameraResolutions", nullptr, UsbCameraResolutions, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"usbLiveSizes", nullptr, UsbLiveSizes, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"startUsbLive", nullptr, StartUsbLive, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"publishUsbLive", nullptr, PublishUsbLive, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"usbLiveStatus", nullptr, UsbLiveStatus, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"startUvcProbe", nullptr, StartUvcProbe, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"startCameraProbe", nullptr, StartCameraProbe, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"cameraProbeStatus", nullptr, CameraProbeStatus, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"stopCameraProbe", nullptr, StopCameraProbe, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"encoderOptions", nullptr, EncoderOptions, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"cameraFocusInfo", nullptr, CameraFocusInfo, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"cameraSetFocusMode", nullptr, CameraSetFocusMode, nullptr, nullptr, nullptr, napi_default, nullptr},

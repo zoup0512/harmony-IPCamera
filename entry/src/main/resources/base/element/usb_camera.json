@@ -1,0 +1,25 @@
+{
+  "string": [
+    {"name": "uvc_start", "value": "Direct UVC · %s"},
+    {"name": "uvc_denied", "value": "USB access was denied."},
+    {"name": "uvc_pending", "value": "Waiting for USB access…"},
+    {"name": "uvc_open_failed", "value": "Could not open the USB device. Reconnect it and refresh."},
+    {"name": "usb_probe_title", "value": "USB camera diagnostics"},
+    {"name": "usb_probe_stop_service", "value": "Stop the local server to test a USB camera."},
+    {"name": "usb_probe_empty", "value": "CameraKit found no USB cameras. Connect a camera and refresh."},
+    {"name": "usb_probe_bus", "value": "USB devices with video interfaces: %d"},
+    {"name": "usb_probe_query_error", "value": "Could not read the camera list. Refresh to try again."},
+    {"name": "usb_probe_changed", "value": "The USB camera or its modes changed. Check your selection before restarting."},
+    {"name": "usb_probe_rejected", "value": "Could not start the test. Check that the server is stopped."},
+    {"name": "usb_probe_failed", "value": "The video test failed."},
+    {"name": "usb_probe_pending", "value": "Waiting for camera permission…"},
+    {"name": "usb_probe_starting", "value": "Waiting for the first H.264 keyframe…"},
+    {"name": "usb_probe_running", "value": "H.264 · %d frames · First frame in %d ms"},
+    {"name": "usb_probe_stopping", "value": "Stopping…"},
+    {"name": "usb_probe_start", "value": "Test USB camera"},
+    {"name": "usb_probe_allow", "value": "Allow camera access"},
+    {"name": "usb_probe_stop", "value": "Stop test"},
+    {"name": "usb_probe_refresh", "value": "Refresh"},
+    {"name": "usb_probe_pattern", "value": "Test color bars"}
+  ]
+}

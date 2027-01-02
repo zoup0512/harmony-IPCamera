@@ -22,7 +22,8 @@ const ownershipModule = fs.readFileSync(path.join(root, 'util/RecordingOptions.e
 const RecordingOwnership = vm.runInNewContext(stripTypeScriptTypes(ownershipModule.replaceAll('export ', '') + ';RecordingOwnership'));
 const osdModule = fs.readFileSync(path.join(root, 'util/OsdSettings.ets'), 'utf8').replace(/^import .*;$/gm, '').replaceAll('export ', '');
 const osd = vm.runInNewContext(stripTypeScriptTypes(osdModule + ';({ defaultOsdFont, osdRestartRequired, osdChargeSource })'), {batteryInfo: { BatteryChargeState: {ENABLE:1}, BatteryPluggedType:{} }});
-const strings = Object.fromEntries(require('../entry/src/main/resources/base/element/string.json').string.map(e => [e.name,e.value]));
+const strings = Object.fromEntries(['string', 'lens_live', 'usb_camera'].flatMap(name =>
+  require(`../entry/src/main/resources/base/element/${name}.json`).string.map(e => [e.name, e.value])));
 const next = () => new Promise(resolve => setImmediate(resolve));
 function gate() { let resolve; const promise = new Promise(r => { resolve = r; }); return { resolve, promise }; }
 
@@ -36,10 +37,31 @@ function rig({ settings = {}, cold = false, grant = true, section } = {}) {
     async stopBackgroundRunning() { calls.push('bg:stop'); } };
   const remote = { state: '{"generation":0,"running":false,"width":0,"height":0}', reads: 0, fpsReads: 0 };
   const timers = new Map(); let timerId = 0;
+  const usb = {
+    lenses: [], starts: [], descriptor: new Uint8Array([9, 4, 1]),
+    status: { phase: 'starting', width: 640, height: 480, encodedWidth: 640, encodedHeight: 480, fps: 8.44, error: '' },
+    attach(...lenses) { this.lenses = lenses; this.changed?.(lenses); },
+  };
+  class UsbLenses {
+    start(ctx, changed) { usb.changed = changed; this.refresh(); }
+    stop() { usb.changed = undefined; }
+    refresh() { usb.changed?.(usb.lenses); }
+    current(key) { return usb.lenses.some(lens => lens.key === key); }
+    async authorize() { calls.push('usb:permission'); return usb.permission ?? grant; }
+    open(lens, use) { calls.push('usb:open'); return use(59, usb.descriptor); }
+  }
   const { RtspServer, RtspEvent } = vm.runInNewContext(modelProgram, {
     RtmpTlsTransport: class { stop() {} failure() { return remote.tlsFailure || ''; } },
     createRtspServer: () => remote, rtmpFailure: handle => handle.nativeFailure || '', cameraRemoteSizeState: handle => { handle.reads++; return handle.state; },
     serviceViewerCounts: h => { h.countReads = (h.countReads ?? 0) + 1; return h.viewers ?? { rtsp: 0, mjpeg: 0, flv: 0, opus: 0 }; },
+    usbLiveSizes: raw => {
+      assert.equal(raw, usb.descriptor);
+      return '[{"width":320,"height":240},{"width":640,"height":480}]';
+    },
+    usbCameraResolutions: () => '[{"width":1280,"height":720}]',
+    startUsbLive: (handle, ...args) => { usb.starts.push(args); calls.push('usb:start'); return true; },
+    usbLiveStatus: () => JSON.stringify(usb.status),
+    publishUsbLive: () => { calls.push('usb:publish'); return true; },
     cameraToggleTorch: h => { calls.push('torch'); return h.torchOK === true; }
   });
   class Server extends RtspServer {
@@ -67,7 +89,7 @@ function rig({ settings = {}, cold = false, grant = true, section } = {}) {
     leaseBindings: { set(...args) { (remote.bindings ??= new Map()).set(args[0], args.slice(1)); }, stop(k) { remote.bindings?.delete(k); }, stopAll() { remote.bindings?.clear(); } },
     leaseCredentials: (u, p) => u === 'operator' && p === 'Bound-Secret123',
     queryDualCamera: () => remote.plan, lanServiceAnnouncements: () => ({rtsp:{setBoundPort(){}},http:{setBoundPort(){}},stopAll(){}}),
-    RtmpRetryController, canPublish, RtspServer: Server, router: { getParams: () => ({ coldAutoStart: cold, section }), back: () => { calls.push('back'); } },
+    RtmpRetryController, canPublish, UsbLenses, RtspServer: Server, router: { getParams: () => ({ coldAutoStart: cold, section }), back: () => { calls.push('back'); } },
     pasteboard: { MIMETYPE_TEXT_PLAIN:'text/plain',ShareOption:{LOCALDEVICE:1},
       createData:(type,text)=>({text, prop:{},getProperty(){return this.prop},setProperty(p){this.prop=p}}),
       getSystemPasteboard:()=>({setDataSync:d=>{remote.copied=d}}) },
@@ -86,9 +108,15 @@ function rig({ settings = {}, cold = false, grant = true, section } = {}) {
     deviceInfo: {}, wifiManager: { getIpInfo: () => ({ ipAddress: 0x7f000001 }) }, batteryInfo: {},
     hilog: { warn() {}, error() {} }, ...parsers, RtspEvent,
     setInterval: (fn, ms) => { timers.set(++timerId, { fn, ms }); return timerId; },
-    clearInterval: id => timers.delete(id)
+    clearInterval: id => timers.delete(id),
+    setTimeout: (fn, ms) => {
+      const id = ++timerId;
+      timers.set(id, { fn: () => { timers.delete(id); fn(); }, ms });
+      return id;
+    },
+    clearTimeout: id => timers.delete(id)
   });
-  return { page, calls, win, bg, settings, remote, timers };
+  return { page, calls, win, bg, settings, remote, timers, usb };
 }
 
 function openCameraService() {
@@ -356,6 +384,230 @@ test('lost remote failure during pending foreground repair cannot reopen the cam
 
 const cameraPerm = 'permission:ohos.permission.CAMERA';
 const source = { auto_rtmp_after_turn_on: true, osdEnabled: true, rtmpUrl: 'rtmp://test/live/secret' };
+const directLens = { key: 'usb-1', name: 'GENERAL - UVC', cameraId: '' };
+
+async function previewUsb({ page, usb, timers }, lens = directLens) {
+  usb.attach(lens);
+  page.openLensPicker();
+  page.pickUsb(lens);
+  await next();
+  assert.equal(page.usbStage, 'opening');
+  assert.equal(page.panel, 'preview');
+  assert.equal(page.lensPickerOpen, false);
+  usb.status.phase = 'preview';
+  timers.get(page.usbPoll).fn();
+  assert.equal(page.usbStage, 'preview');
+  assert.equal(page.videoSourceReady(), false);
+}
+
+function shareUsb({ page, usb, timers }) {
+  page.acceptUsb();
+  assert.equal(page.usbStage, 'publishing');
+  assert.equal(page.videoSourceReady(), false);
+  usb.status.phase = 'running';
+  timers.get(page.usbPoll).fn();
+  assert.equal(page.usbStage, 'running');
+  assert.equal(page.videoSourceReady(), true);
+}
+
+test('USB hotplug offers a choice without interrupting the active lens or requesting access', async () => {
+  const { page, calls, usb, timers } = openCameraService();
+  await page.requestCameraStart();
+  const before = [...calls];
+  usb.attach(directLens);
+  assert.equal(page.usbFound, directLens.name);
+  timers.get(page.foundTimer).fn();
+  assert.equal(page.usbFound, '');
+  usb.attach();
+  usb.attach({ ...directLens, key: 'usb-2' });
+  page.openLensPicker();
+  assert.equal(page.usbFound, '');
+  assert.equal(page.usbLenses[0].key, 'usb-2');
+  assert.deepEqual(calls, before);
+  assert.ok(page.cameraRunning);
+  page.aboutToDisappear();
+  assert.equal(usb.changed, undefined);
+});
+
+test('switching from the phone camera previews USB privately until explicit share and native readiness', async () => {
+  const r = openCameraService();
+  const { page, usb, calls, settings } = r;
+  await page.requestCameraStart();
+  await previewUsb(r);
+  assert.ok(calls.indexOf('stopCamera') > calls.indexOf('usb:permission'));
+  assert.deepEqual(usb.starts, [[59, usb.descriptor, '', 640, 480, 0, false]]);
+  assert.equal(page.usbInfo(), '640 × 480 · 8.4 fps');
+  page.server.status(0, 1, '');
+  await next();
+  assert.equal(calls.filter(c => c === 'camera').length, 1);
+  assert.ok(!calls.includes('usb:publish'));
+  shareUsb(r);
+  assert.equal(calls.filter(c => c === 'usb:publish').length, 1);
+  assert.equal(settings.cameraSource, 'usb');
+  assert.equal(settings.cameraSize_0, '1280x720');
+  assert.equal(page.torchAvailable(), false);
+  page.onPageHide(); page.onPageShow(); await next();
+  assert.equal(page.usbStage, 'running');
+  assert.equal(usb.starts.length, 1);
+  assert.equal(calls.filter(c => c === 'camera').length, 1);
+});
+
+test('saved USB selection prevents cold RTMP, client and foreground auto-open even after reattachment', async () => {
+  const { page, calls, usb } = rig({ cold: true, settings: { ...source, cameraSource: 'usb' } });
+  page.aboutToAppear(); page.onPageShow();
+  usb.attach(directLens);
+  page.server.status(0, 1, '');
+  page.onPageHide(); page.onPageShow(); await next();
+  assert.equal(page.running, true);
+  assert.equal(page.usbStage, 'idle');
+  assert.equal(page.cameraRunning, false);
+  assert.ok(!calls.some(c => ['camera', 'rtmp', cameraPerm, 'usb:permission', 'usb:start'].includes(c)));
+});
+
+test('offline lens choice from settings returns to a local preview; service and sharing are separate actions', async () => {
+  const r = rig({ section: 'settings', settings: { usbResolution: '320x240', usbRotation: 90, usbMirror: true } });
+  const { page, usb, calls, timers } = r;
+  page.aboutToAppear(); page.onPageShow();
+  page.openPreference('camera');
+  Object.assign(usb.status, { width: 320, height: 240, encodedWidth: 240, encodedHeight: 320 });
+  await previewUsb(r);
+  assert.deepEqual(usb.starts[0].slice(3), [320, 240, 90, true]);
+  page.acceptUsb();
+  assert.equal(page.usbStage, 'local');
+  assert.ok(!page.running && !page.videoSourceReady());
+  page.onStartServer();
+  assert.ok(!calls.includes('usb:publish'));
+  shareUsb(r);
+  const poll = page.usbPoll;
+  page.onStopServer();
+  assert.ok(!timers.has(poll));
+  assert.equal(page.usbStage, 'idle');
+});
+
+test('CameraKit USB uses camera permission and leaving private preview ends capture', async () => {
+  const r = openCameraService();
+  const { page, usb, calls, timers } = r;
+  const lens = { key: 'kit-1', name: 'USB', cameraId: 'external' };
+  await previewUsb(r, lens);
+  assert.ok(calls.includes(cameraPerm) && !calls.includes('usb:open'));
+  assert.equal(usb.starts[0][0], -1);
+  assert.deepEqual(usb.starts[0].slice(2), ['external', 1280, 720, 0, false]);
+  const poll = page.usbPoll;
+  page.onPageHide(); page.onPageShow(); await next();
+  assert.ok(!timers.has(poll));
+  assert.equal(page.usbStage, 'idle');
+  assert.ok(!calls.includes('usb:publish') && !calls.includes('camera'));
+});
+
+test('changing USB settings returns to a fresh private preview and requires a second confirmation', async () => {
+  const r = openCameraService();
+  const { page, calls, settings, timers, usb } = r;
+  await previewUsb(r);
+  shareUsb(r);
+  const oldPoll = page.usbPoll;
+  page.openPreference('camera');
+  page.openLensPicker();
+  assert.ok(page.onBackPress());
+  assert.equal(page.settingsGroup, 'camera');
+  assert.equal(page.usbStage, 'running');
+  page.editUsb({ width: 320, height: 240 }, 90, true);
+  await next();
+  assert.ok(!timers.has(oldPoll));
+  assert.equal(page.panel, 'preview');
+  assert.deepEqual(usb.starts[1].slice(3), [320, 240, 90, true]);
+  Object.assign(usb.status, { phase: 'preview', width: 320, height: 240, encodedWidth: 240, encodedHeight: 320 });
+  timers.get(page.usbPoll).fn();
+  assert.equal(page.usbStage, 'preview');
+  assert.equal(page.videoSourceReady(), false);
+  assert.equal(calls.filter(c => c === 'usb:publish').length, 1);
+  assert.equal(settings.usbResolution, '640x480');
+  shareUsb(r);
+  assert.equal(settings.usbResolution, '320x240');
+  assert.equal(settings.usbRotation, 90);
+  assert.equal(settings.usbMirror, true);
+});
+
+test('late USB consent cannot replace the current camera after dismissal, detach or a new viewer', async () => {
+  for (const reason of ['dismiss', 'detach', 'viewer', 'deny']) {
+    const { page, usb, calls, remote } = openCameraService();
+    await page.requestCameraStart();
+    const permission = gate();
+    usb.permission = permission.promise;
+    usb.attach(directLens);
+    page.openLensPicker();
+    page.pickUsb(directLens);
+    assert.ok(page.cameraStarting && page.cameraRunning);
+    if (reason === 'dismiss') page.onBackPress();
+    if (reason === 'detach') usb.attach({ ...directLens, key: 'usb-2' });
+    if (reason === 'viewer') remote.viewers = { rtsp: 0, flv: 1, mjpeg: 0, opus: 0 };
+    permission.resolve(reason !== 'deny'); await next();
+    assert.ok(!page.cameraStarting && page.cameraRunning);
+    assert.ok(!calls.includes('stopCamera') && !usb.starts.length);
+    if (reason === 'deny') assert.equal(page.lensNotice, strings.uvc_denied);
+    if (reason === 'viewer') assert.equal(page.lensNotice, strings.lens_viewers_busy);
+  }
+});
+
+test('busy camera cannot be replaced and recording requires explicit stop and successful save', async () => {
+  const { page, usb, calls, remote } = openCameraService();
+  await page.requestCameraStart();
+  usb.attach(directLens);
+  page.openLensPicker();
+  remote.viewers = { rtsp: 0, flv: 0, mjpeg: 1, opus: 0 };
+  page.pickUsb(directLens);
+  assert.equal(page.lensNotice, strings.lens_viewers_busy);
+  remote.viewers = undefined;
+  page.rtmpState = 'connecting';
+  page.pickUsb(directLens);
+  assert.equal(page.lensNotice, strings.lens_stop_rtmp);
+  page.rtmpState = 'idle';
+  let dialog;
+  page.getUIContext = () => ({ showAlertDialog: d => { dialog = d; } });
+  page.server.startRecord = () => true;
+  page.server.stopRecord = () => false;
+  await page.onToggleRecord();
+  page.pickUsb(directLens);
+  dialog.primaryButton.action();
+  assert.ok(page.recording && page.cameraRunning);
+  page.pickUsb(directLens);
+  dialog.secondaryButton.action(); await next();
+  assert.equal(page.lensNotice, strings.srv_record_interrupted);
+  assert.ok(!calls.includes('usb:permission') && !calls.includes('stopCamera'));
+});
+
+test('disconnect reports the actual recording result once and leaves listeners waiting for a new choice', async () => {
+  for (const saved of [false, true]) {
+    const r = openCameraService();
+    const { page, usb, calls, timers } = r;
+    await previewUsb(r);
+    shareUsb(r);
+    const poll = page.usbPoll;
+    let stops = 0;
+    page.server.startRecord = () => true;
+    page.server.stopRecord = () => { stops++; return saved; };
+    await page.onToggleRecord();
+    assert.ok(page.recording);
+    if (saved) {
+      usb.attach();
+    } else {
+      Object.assign(usb.status, { phase: 'failed', error: 'device disconnected' });
+      page.server.isRecording = () => false;
+      page.syncRecordingState();
+      usb.attach();
+    }
+    assert.equal(page.usbStage, 'lost');
+    assert.equal(page.usbIssue, strings.lens_lost);
+    assert.equal(page.usbResult, saved ? strings.lens_saved : strings.srv_record_interrupted);
+    assert.ok(!timers.has(poll) && !page.recording && !page.videoSourceReady());
+    assert.ok(page.running && page.httpRunning);
+    usb.attach({ ...directLens, key: 'replacement' });
+    page.server.status(0, 1, ''); await next();
+    assert.equal(stops, 1);
+    assert.equal(usb.starts.length, 1);
+    assert.ok(!calls.includes('camera'));
+  }
+});
+
 test('cold RTMP alone: restore overlay, then server, permission, camera and publisher; no mic permission', async () => {
   const { page, calls } = rig({ cold: true, settings: { ...source } });
   page.aboutToAppear(); page.onPageShow(); await next();

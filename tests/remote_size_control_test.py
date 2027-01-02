@@ -136,6 +136,8 @@ struct ServerHolder {
   std::shared_ptr<ipcam::FlvStream> flv = std::make_shared<ipcam::FlvStream>();
   std::unique_ptr<ipcam::CameraStreamer> camera;
   std::unique_ptr<ipcam::CameraStreamer> pattern;
+  struct Usb { bool IsPublished() const { return false; } };
+  Usb* usbLive = nullptr;
   std::atomic<bool> torchOn{false};
   std::unique_ptr<ipcam::Snapshot> snapshot = std::make_unique<ipcam::Snapshot>();
   std::unique_ptr<ipcam::WebStream> webStream = std::make_unique<ipcam::WebStream>();

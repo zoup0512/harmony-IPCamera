@@ -36,6 +36,8 @@ export function queryDualCamera(context: common.Context, front: boolean, width: 
     const manager = camera.getCameraManager(context);
     const back = manager.getCameraDevice(camera.CameraPosition.CAMERA_POSITION_BACK, camera.CameraType.CAMERA_TYPE_DEFAULT);
     const selfie = manager.getCameraDevice(camera.CameraPosition.CAMERA_POSITION_FRONT, camera.CameraType.CAMERA_TYPE_DEFAULT);
+    if (back.connectionType !== camera.ConnectionType.CAMERA_CONNECTION_BUILT_IN ||
+      selfie.connectionType !== camera.ConnectionType.CAMERA_CONNECTION_BUILT_IN) return undefined;
     const primary = front ? selfie : back;
     const secondary = front ? back : selfie;
     if (!primary.cameraId || !secondary.cameraId || primary.cameraId === secondary.cameraId) return undefined;
